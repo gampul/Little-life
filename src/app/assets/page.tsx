@@ -129,15 +129,17 @@ export default function AssetsPage() {
     return list;
   }, [balances, categories, mappings, hideZero]);
 
+  // 상단 자산 / 부채 / 합계 — 가계부 앱과 같은 기준: 계좌 단위로 잔액이 양수면 자산, 음수면 부채
+  // (그룹과 무관. 마이너스가 된 입출금 통장도 부채로 잡힘)
   const totals = useMemo(() => {
     let assets = 0;
     let debts = 0;
-    for (const g of groups) {
-      if (g.debt) debts += -g.total; // 부채 잔액은 음수로 쌓임
-      else assets += g.total;
+    for (const a of balances) {
+      if (a.balance > 0) assets += a.balance;
+      else debts += -a.balance;
     }
     return { assets, debts, net: assets - debts };
-  }, [groups]);
+  }, [balances]);
 
   const toggleAsset = async (name: string) => {
     if (openAsset === name) { setOpenAsset(null); return; }
