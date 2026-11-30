@@ -1,15 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAssets, financeKeys } from '../../lib/financeQueries';
-import { IconAdjustmentsHorizontal } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { getSupabase } from '../../lib/supabase';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { CategoryManager } from './components/CategoryManager';
-import { kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
+import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
 
 interface AssetBalance {
   asset_name: string;
@@ -62,6 +62,14 @@ const AUTO_GROUPS: { key: string; name: string; icon: string; debt: boolean; tes
 ];
 const AUTO_ETC = { key: 'auto-etc', name: '기타', icon: '📦', debt: false };
 
+/** 'YYYY-MM' 에 n 달 더하기 */
+function shiftYm(ym: string, n: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+const currentYm = () => kstYmd(new Date().toISOString()).slice(0, 7);
+
 function amountColor(v: number) {
   if (v > 0) return 'text-blue-600 dark:text-blue-400';
   if (v < 0) return 'text-red-500 dark:text-red-400';
@@ -75,6 +83,9 @@ export default function AssetsPage() {
 
   const [hideZero, setHideZero] = useState(false);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
+  // 펼친 계좌의 거래내역 — 월 단위로 조회. 캐시 키는 "계좌|YYYY-MM"
+  const [openYm, setOpenYm] = useState<string | null>(null);
+  const openRef = useRef<string | null>(null); // 조회 중에 다른 계좌를 열었는지 확인용
   const [assetTx, setAssetTx] = useState<Record<string, AssetTx[] | 'loading'>>({});
   const [showGroups, setShowGroups] = useState(false);
 
@@ -141,20 +152,54 @@ export default function AssetsPage() {
     return { assets, debts, net: assets - debts };
   }, [balances]);
 
-  const toggleAsset = async (name: string) => {
-    if (openAsset === name) { setOpenAsset(null); return; }
-    setOpenAsset(name);
-    if (assetTx[name] || !supabase || !userId) return;
-    setAssetTx((p) => ({ ...p, [name]: 'loading' }));
+  // 한 계좌의 한 달 거래 전체 (KST 기준 1일 00:00 ~ 다음 달 1일 00:00)
+  const loadMonth = async (name: string, ym: string) => {
+    const key = `${name}|${ym}`;
+    if (assetTx[key] || !supabase || !userId) return;
+    setAssetTx((p) => ({ ...p, [key]: 'loading' }));
+    const [y, m] = ym.split('-').map(Number);
     const safe = name.replace(/"/g, '\\"');
     const { data } = await supabase
       .from('transactions')
       .select('id, date, transaction_type, category, amount, memo, asset, transfer_asset')
       .eq('user_id', userId)
       .or(`asset.eq."${safe}",transfer_asset.eq."${safe}"`)
+      .gte('date', kstMonthStartIso(y, m))
+      .lt('date', kstMonthStartIso(y, m + 1))
       .order('date', { ascending: false })
-      .limit(30);
-    setAssetTx((p) => ({ ...p, [name]: (data ?? []) as AssetTx[] }));
+      .limit(1000);
+    setAssetTx((p) => ({ ...p, [key]: (data ?? []) as AssetTx[] }));
+  };
+
+  const toggleAsset = async (name: string) => {
+    if (openAsset === name) { openRef.current = null; setOpenAsset(null); setOpenYm(null); return; }
+    openRef.current = name;
+    setOpenAsset(name);
+    setOpenYm(null);
+    if (!supabase || !userId) return;
+    // 처음 펼칠 때는 마지막 거래가 있는 달부터 (거래가 없으면 이번 달)
+    const safe = name.replace(/"/g, '\\"');
+    const { data } = await supabase
+      .from('transactions')
+      .select('date')
+      .eq('user_id', userId)
+      .or(`asset.eq."${safe}",transfer_asset.eq."${safe}"`)
+      .order('date', { ascending: false })
+      .limit(1);
+    if (openRef.current !== name) return;
+    const cur = currentYm();
+    const last = data?.[0]?.date ? kstYmd(data[0].date as string).slice(0, 7) : cur;
+    const ym = last > cur ? cur : last;
+    setOpenYm(ym);
+    loadMonth(name, ym);
+  };
+
+  const moveMonth = (name: string, n: number) => {
+    if (!openYm) return;
+    const ym = shiftYm(openYm, n);
+    if (ym > currentYm()) return;
+    setOpenYm(ym);
+    loadMonth(name, ym);
   };
 
   return (
@@ -230,7 +275,8 @@ export default function AssetsPage() {
                   <ul className="divide-y divide-gray-100 dark:divide-gray-800">
                     {g.items.map((a) => {
                       const open = openAsset === a.asset_name;
-                      const txs = assetTx[a.asset_name];
+                      const txs = open && openYm ? assetTx[`${a.asset_name}|${openYm}`] : undefined;
+                      const atLatest = !openYm || openYm >= currentYm();
                       return (
                         <li key={a.asset_name}>
                           <button
@@ -244,12 +290,36 @@ export default function AssetsPage() {
                           </button>
                           {open && (
                             <div className="mb-1 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
+                              {/* 월 이동 */}
+                              <div className="flex items-center justify-center gap-1 pb-1">
+                                <button
+                                  type="button"
+                                  onClick={() => moveMonth(a.asset_name, -1)}
+                                  disabled={!openYm}
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 disabled:opacity-30 dark:text-gray-300"
+                                  aria-label="이전 달"
+                                >
+                                  <IconChevronLeft size={18} stroke={1.8} />
+                                </button>
+                                <span className="min-w-[132px] text-center text-[13px] font-medium tabular-nums text-gray-800 dark:text-gray-100">
+                                  {openYm ? `${openYm.slice(0, 4)}년 ${Number(openYm.slice(5))}월` : '—'}
+                                  {Array.isArray(txs) && <span className="ml-1 font-normal text-gray-400">{txs.length}건</span>}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => moveMonth(a.asset_name, 1)}
+                                  disabled={atLatest}
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 disabled:opacity-30 dark:text-gray-300"
+                                  aria-label="다음 달"
+                                >
+                                  <IconChevronRight size={18} stroke={1.8} />
+                                </button>
+                              </div>
                               {txs === 'loading' || txs === undefined ? (
                                 <div className="py-2 text-center text-xs text-gray-400">불러오는 중…</div>
                               ) : txs.length === 0 ? (
-                                <div className="py-2 text-center text-xs text-gray-400">거래내역이 없어요</div>
+                                <div className="py-2 text-center text-xs text-gray-400">이 달에는 거래내역이 없어요</div>
                               ) : (
-                                <>
                                   <ul>
                                     {txs.map((t) => {
                                       const isTransfer = t.transaction_type === '자산이체';
@@ -272,8 +342,6 @@ export default function AssetsPage() {
                                       );
                                     })}
                                   </ul>
-                                  {txs.length >= 30 && <div className="pb-1 text-center text-[11px] text-gray-400">최근 30건</div>}
-                                </>
                               )}
                             </div>
                           )}
