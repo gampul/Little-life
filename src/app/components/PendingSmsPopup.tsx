@@ -25,6 +25,8 @@ interface PendingSmsPopupProps {
     amount: number;
   }) => Promise<void>;
   onSkip: (id: string) => void;
+  /** 남은 건을 모두 나중에로 보관하고 팝업 닫기 */
+  onSkipAll?: () => void;
   onDismiss: (id: string) => Promise<void>;
   /** 이 건을 포함해 남은 확인 대기 건수 */
   remaining?: number;
@@ -70,7 +72,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onDismiss, remaining = 1 }: PendingSmsPopupProps) {
+export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll, onDismiss, remaining = 1 }: PendingSmsPopupProps) {
   const { user: authUser } = useAuth();
   const [type, setType] = useState<TransactionType | null>(item.transaction_type ?? null);
   const [selectedAsset, setSelectedAsset] = useState<string>('');
@@ -175,6 +177,11 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onDismiss
   const handleSkip = (e: React.MouseEvent) => {
     e.stopPropagation();
     onSkip(item.id);
+  };
+
+  const handleSkipAll = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onSkipAll?.();
   };
 
   const handleDismiss = async (e: React.MouseEvent) => {
@@ -369,6 +376,16 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onDismiss
                 삭제
               </button>
             </div>
+            {remaining > 1 && onSkipAll && (
+              <button
+                type="button"
+                onClick={handleSkipAll}
+                disabled={loading}
+                className="mt-1 w-full rounded-lg bg-gray-100 dark:bg-gray-800 py-2.5 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50"
+              >
+                전체 나중에 · 남은 {remaining}건 닫기
+              </button>
+            )}
           </div>
         </div>
       </div>
