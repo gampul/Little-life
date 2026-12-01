@@ -203,6 +203,23 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
       });
   }, [supabase, userId]);
 
+  // ── 전체 나중에: 지금 큐에 있는 건을 한 번에 보관하고 팝업을 닫는다 (종 아이콘으로 다시 열 수 있음) ──
+  const handleSkipAllPending = useCallback(() => {
+    const ids = pendingQueue.map((p) => p.id);
+    setPendingQueue([]);
+    devLog('⏭️ [전체 나중에] 보관:', ids.length);
+    if (!supabase || !userId || ids.length === 0) return;
+    supabase
+      .from('pending_transactions')
+      .update({ snoozed_at: new Date().toISOString() })
+      .in('id', ids)
+      .eq('user_id', userId)
+      .eq('status', 'pending')
+      .then(({ error }) => {
+        if (error) console.error('❌ [전체 나중에] 보관 실패:', error.message);
+      });
+  }, [supabase, userId, pendingQueue]);
+
   // ── 임시저장: DB에 현재 편집 내용 저장 + 큐 뒤로 이동 ──
   const handleTempSavePending = useCallback(async (id: string, updates: {
     transaction_type: TransactionType | null;
@@ -285,6 +302,7 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
       onConfirm={handleConfirmPending}
       onTempSave={handleTempSavePending}
       onSkip={handleSkipPending}
+      onSkipAll={handleSkipAllPending}
       onDismiss={handleDismissPending}
       remaining={pendingQueue.length}
     />
