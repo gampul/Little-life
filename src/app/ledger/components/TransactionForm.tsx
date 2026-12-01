@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { IconChevronDown, IconX } from '@tabler/icons-react';
+import { IconCheck, IconChevronDown, IconSearch, IconX } from '@tabler/icons-react';
 import { getSupabase } from '../../../lib/supabase';
 import { useAuth } from '../../components/AuthProvider';
 import { categoryIcon } from '../ledgerUtils';
@@ -100,7 +100,6 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [picker, setPickerState] = useState<PickerKind | null>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const [showStale, setShowStale] = useState(false);
   // 선택판은 시트 맨 위에 덮어 보이게 — 열 때 시트 스크롤을 맨 위로
   const setPicker = (k: PickerKind | null) => {
     if (k) sheetRef.current?.scrollTo({ top: 0 });
@@ -517,49 +516,15 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
               {picker !== 'category' ? (
-                <>
-                <div className="grid grid-cols-3 gap-1">
-                  {assetOptions
-                    .filter((o) => picker !== 'transfer' || o.name !== formData.asset)
-                    // 1년간 안 쓰고 잔액 0인 자산은 접어 둠 (지금 고른 자산은 항상 보임)
-                    .filter((o) => showStale || o.used > 0 || o.balance !== 0 || o.name === (picker === 'transfer' ? formData.transfer_asset : formData.asset))
-                    .map((o) => {
-                      const current = picker === 'transfer' ? formData.transfer_asset : formData.asset;
-                      const active = current === o.name;
-                      const stale = o.used === 0 && o.balance === 0;
-                      return (
-                        <button
-                          key={o.name}
-                          type="button"
-                          onClick={() => {
-                            setFormData((prev) => (picker === 'transfer' ? { ...prev, transfer_asset: o.name } : { ...prev, asset: o.name }));
-                            setPicker(null);
-                          }}
-                          title={o.name}
-                          className={`flex min-h-[36px] items-center justify-center rounded-lg px-1 py-1 text-center text-[11.5px] leading-tight break-keep ${
-                            active
-                              ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'
-                              : `bg-gray-50 dark:bg-gray-700/60 ${stale ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-100'}`
-                          }`}
-                        >
-                          <span className="line-clamp-2">
-                            {o.name}
-                            {o.isDebt && <span className="ml-0.5 text-[10px] opacity-60">(부채)</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                </div>
-                {(() => {
-                  const stale = assetOptions.filter((o) => o.used === 0 && o.balance === 0).length;
-                  if (!stale) return null;
-                  return (
-                    <button type="button" onClick={() => setShowStale((v) => !v)} className="mt-2 w-full py-1.5 text-center text-[12px] text-gray-500 dark:text-gray-400">
-                      {showStale ? '안 쓰는 자산 접기' : `안 쓰는 자산 ${stale}개 더 보기`}
-                    </button>
-                  );
-                })()}
-                </>
+                <AssetPickerList
+                  key={picker}
+                  options={assetOptions.filter((o) => picker !== 'transfer' || o.name !== formData.asset)}
+                  current={(picker === 'transfer' ? formData.transfer_asset : formData.asset) || ''}
+                  onPick={(name) => {
+                    setFormData((prev) => (picker === 'transfer' ? { ...prev, transfer_asset: name } : { ...prev, asset: name }));
+                    setPicker(null);
+                  }}
+                />
               ) : (
                 <>
                   <div className="grid grid-cols-4 gap-1">
@@ -634,5 +599,136 @@ function PickerField({ value, placeholder, onClick, loading }: { value: string; 
       <span className={`min-w-0 truncate ${value ? 'text-gray-900 dark:text-white' : 'text-gray-400'}`}>{loading ? '로딩 중...' : value || placeholder}</span>
       <IconChevronDown size={16} className="shrink-0 text-gray-400" />
     </button>
+  );
+}
+
+interface AssetOption {
+  name: string;
+  used: number;
+  balance: number;
+  isDebt: boolean;
+}
+
+/** 검색용: 대소문자·공백 무시 */
+const searchKey = (v: string) => v.toLowerCase().replace(/\s+/g, '');
+
+/** 자주 쓰는 자산으로 따로 보여 줄 개수 */
+const FREQUENT_COUNT = 6;
+
+/** 자산 선택 목록 — 검색 + 자주 쓰는 자산 / 자산 / 부채 구역, 안 쓰는 자산은 접어 둠 */
+function AssetPickerList({ options, current, onPick }: { options: AssetOption[]; current: string; onPick: (name: string) => void }) {
+  const [query, setQuery] = useState('');
+  const [showStale, setShowStale] = useState(false);
+  const q = searchKey(query);
+
+  // 1년간 안 쓰고 잔액 0인 자산 (지금 고른 자산은 항상 보임)
+  const isStale = (o: AssetOption) => o.used === 0 && o.balance === 0 && o.name !== current;
+
+  const sections = useMemo(() => {
+    if (q) {
+      // 검색 중에는 접어 둔 자산까지 모두 한 목록으로
+      return [{ title: '', items: options.filter((o) => searchKey(o.name).includes(q)) }];
+    }
+    const live = options.filter((o) => !isStale(o));
+    const frequent = live.filter((o) => o.used > 0).slice(0, FREQUENT_COUNT);
+    const frequentNames = new Set(frequent.map((o) => o.name));
+    const rest = live.filter((o) => !frequentNames.has(o.name));
+    return [
+      { title: '자주 쓰는 자산', items: frequent },
+      { title: '자산', items: rest.filter((o) => !o.isDebt) },
+      { title: '부채', items: rest.filter((o) => o.isDebt) },
+      ...(showStale ? [{ title: '안 쓰는 자산', items: options.filter(isStale) }] : []),
+    ].filter((sec) => sec.items.length > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options, q, current, showStale]);
+
+  const staleCount = options.filter(isStale).length;
+  const empty = sections.every((sec) => sec.items.length === 0);
+
+  return (
+    <>
+      {/* 검색 */}
+      <div className="sticky top-0 z-[1] -mx-3 bg-white px-3 pb-2 dark:bg-gray-800">
+        <div className="relative">
+          <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+          <input
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // 엔터로 거래 폼이 저장되지 않게 — 결과가 하나면 그 자산을 고름
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              const hits = sections.flatMap((sec) => sec.items);
+              if (q && hits.length === 1) onPick(hits[0].name);
+            }}
+            placeholder="자산 이름 검색"
+            aria-label="자산 이름 검색"
+            className="w-full rounded-xl border border-transparent bg-gray-100 py-2.5 pl-9 pr-9 text-base text-gray-900 outline-none placeholder:text-gray-400 focus:border-blue-400 focus:bg-white dark:bg-gray-700 dark:text-white dark:focus:bg-gray-900 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="검색어 지우기"
+              className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-gray-400"
+            >
+              <IconX size={15} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {empty && (
+        <p className="py-10 text-center text-sm text-gray-400 dark:text-gray-500">
+          {q ? `'${query.trim()}'에 맞는 자산이 없어요` : '자산이 없어요'}
+        </p>
+      )}
+
+      {sections.map((sec) => (
+        <section key={sec.title || 'result'} className="mb-3">
+          {sec.title && (
+            <h3 className="mb-1 px-1 text-[12px] font-semibold text-gray-500 dark:text-gray-400">
+              {sec.title} <span className="font-normal tabular-nums text-gray-400 dark:text-gray-500">{sec.items.length}</span>
+            </h3>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            {sec.items.map((o) => {
+              const active = current === o.name;
+              const dim = o.used === 0 && o.balance === 0 && !active;
+              return (
+                <button
+                  key={o.name}
+                  type="button"
+                  onClick={() => onPick(o.name)}
+                  title={o.name}
+                  aria-pressed={active}
+                  className={`flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-left text-[13px] leading-snug break-all ${
+                    active
+                      ? 'bg-gray-900 font-semibold text-white dark:bg-gray-100 dark:text-gray-900'
+                      : `bg-gray-50 dark:bg-gray-700/60 ${dim ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-100'}`
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 line-clamp-2">{o.name}</span>
+                  {/* 검색 결과는 구역이 없으니 부채를 따로 표시 */}
+                  {o.isDebt && q && (
+                    <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${active ? 'bg-white/20 dark:bg-gray-900/10' : 'bg-gray-200 text-gray-500 dark:bg-gray-600 dark:text-gray-300'}`}>부채</span>
+                  )}
+                  {active && <IconCheck size={15} stroke={2.5} className="shrink-0" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+
+      {!q && (staleCount > 0 || showStale) && (
+        <button type="button" onClick={() => setShowStale((v) => !v)} className="w-full py-2 text-center text-[12px] text-gray-500 dark:text-gray-400">
+          {showStale ? '안 쓰는 자산 접기' : `안 쓰는 자산 ${staleCount}개 더 보기`}
+        </button>
+      )}
+    </>
   );
 }
