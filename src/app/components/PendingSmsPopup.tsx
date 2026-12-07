@@ -11,12 +11,16 @@ interface PendingSmsPopupProps {
   onConfirm: (id: string, updates: {
     transaction_type: TransactionType;
     category: string;
+    /** 세부 분류 (없으면 null) */
+    sub_category: string | null;
     asset: string;
     memo: string;
     amount: number;
   }) => Promise<void>;
   onTempSave: (id: string, updates: {
     transaction_type: TransactionType | null;
+    /** 고른 분류 (안 골랐으면 빈 문자열) */
+    category: string;
     asset: string;
     /** 사용처(가맹점) */
     item_name: string;
@@ -37,6 +41,15 @@ interface AssetBalance {
   balance: number;
   is_debt: boolean;
 }
+
+interface CategoryRow {
+  type: string;
+  category: string;
+  subcategory: string | null;
+}
+
+/** 카드 결제 알림의 기본 결제수단 — 이 이름으로 시작하는 자산 (체크카드 출금 계좌) */
+const DEFAULT_ASSET_PREFIX = '우리은행';
 
 const TYPES: { key: TransactionType; label: string; active: string }[] = [
   { key: 'expense', label: '지출', active: 'bg-white dark:bg-gray-700 text-red-600 dark:text-red-400 shadow-sm' },
@@ -86,6 +99,16 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
   const [assetList, setAssetList] = useState<AssetBalance[]>([]);
   const [assetsLoaded, setAssetsLoaded] = useState(false);
 
+  const isDividend = item.parsed_data?.kind === 'dividend';
+  const suggestedSub =
+    typeof item.parsed_data?.suggested_sub_category === 'string' ? (item.parsed_data.suggested_sub_category as string) : '';
+  const [category, setCategory] = useState<string>(item.category ?? '');
+  const [subCategory, setSubCategory] = useState<string>(suggestedSub);
+  const [categoryRows, setCategoryRows] = useState<CategoryRow[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  // 사용자가 분류를 직접 고른 뒤에는 자동 추천으로 덮어쓰지 않는다
+  const categoryTouchedRef = useRef(false);
+
   useEffect(() => {
     if (assetsLoaded) return;
     const load = async () => {
@@ -100,6 +123,63 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     load();
   }, [assetsLoaded, authUser]);
 
+  // 분류 목록 + 같은 사용처의 지난 분류 추천
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase) { setCategoriesLoaded(true); return; }
+    if (!authUser) return;
+    let alive = true;
+    const load = async () => {
+      const { data, error } = await supabase.rpc('get_active_categories', { p_user_id: authUser.id, p_type: null });
+      if (!alive) return;
+      const rows: CategoryRow[] = !error && data ? (data as CategoryRow[]) : [];
+      setCategoryRows(rows);
+      setCategoriesLoaded(true);
+
+      // 배당 알림은 서버가 지난 기록으로 이미 분류를 골라 둠
+      const merchant = (item.item_name ?? '').trim();
+      if (isDividend || !merchant) return;
+      const pattern = merchant.replace(/[\\%_]/g, (ch) => `\\${ch}`) + '%';
+      const { data: past } = await supabase
+        .from('transactions')
+        .select('category, sub_category')
+        .eq('user_id', authUser.id)
+        .ilike('memo', pattern)
+        .order('date', { ascending: false })
+        .limit(1);
+      const last = past?.[0] as { category: string | null; sub_category: string | null } | undefined;
+      const lastCategory = (last?.category ?? '').trim();
+      if (!alive || categoryTouchedRef.current || !lastCategory || ['자산이체', '잔액수정'].includes(lastCategory)) return;
+      setCategory(lastCategory);
+      setSubCategory((last?.sub_category ?? '').trim());
+    };
+    load();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser, item.id]);
+
+  // 유형에 맞는 분류 목록 (지금 고른 값이 목록에 없으면 맨 앞에 넣어 보이게)
+  const categoryOptions = useMemo(() => {
+    const dbType = type === 'income' ? 'income' : 'expense';
+    const mains = new Map<string, string[]>();
+    for (const r of categoryRows) {
+      if (r.type !== dbType) continue;
+      const main = (r.category ?? '').trim();
+      if (!main || main === '자산이체') continue;
+      const subs = mains.get(main) ?? [];
+      const sub = (r.subcategory ?? '').trim();
+      if (sub && !subs.includes(sub)) subs.push(sub);
+      mains.set(main, subs);
+    }
+    return [...mains.entries()].map(([name, subs]) => ({ name, subs }));
+  }, [categoryRows, type]);
+
+  const knownCategory = categoryOptions.some((c) => c.name === category);
+  const subOptions = useMemo(() => {
+    const subs = categoryOptions.find((c) => c.name === category)?.subs ?? [];
+    return subCategory && !subs.includes(subCategory) ? [subCategory, ...subs] : subs;
+  }, [categoryOptions, category, subCategory]);
+
   const assets = useMemo(() => assetList.filter((a) => !a.is_debt), [assetList]);
   const debts = useMemo(() => assetList.filter((a) => a.is_debt), [assetList]);
 
@@ -111,14 +191,22 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     setAmount(Number(item.amount ?? 0));
     setShowRawSms(false);
     setSelectedAsset('');
+    setCategory(item.category ?? '');
+    setSubCategory(suggestedSub);
+    categoryTouchedRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
-  // 발신자(카드사)로 결제수단 자동 선택
+  // 결제수단 기본값: 카드 결제는 우리은행 계좌, 배당 알림은 서버가 추천한 자산(sender)
+  // 우리은행 계좌가 없으면 예전처럼 발신자(카드사) 이름으로 찾는다
   useEffect(() => {
     if (!assetsLoaded || assetList.length === 0 || selectedAsset) return;
     const sender = item.sender ?? '';
-    const match = assetList.find((a) => sender.includes(a.asset_name) || a.asset_name.includes(sender));
+    const bySender = sender
+      ? assetList.find((a) => sender.includes(a.asset_name) || a.asset_name.includes(sender))
+      : undefined;
+    const byDefault = assetList.find((a) => !a.is_debt && a.asset_name.startsWith(DEFAULT_ASSET_PREFIX));
+    const match = isDividend ? bySender : byDefault ?? bySender;
     if (match) setSelectedAsset(match.asset_name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assetsLoaded, assetList, item.id, item.sender]);
@@ -148,7 +236,8 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     try {
       await onConfirm(item.id, {
         transaction_type: type,
-        category: item.category || '기타',
+        category: type === 'transfer' ? '자산이체' : category || item.category || '기타',
+        sub_category: type === 'transfer' ? null : subCategory || null,
         asset: selectedAsset || item.sender || 'SMS',
         memo,
         amount: safeAmount,
@@ -164,6 +253,7 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     try {
       await onTempSave(item.id, {
         transaction_type: type,
+        category: type === 'transfer' ? '' : category,
         asset: selectedAsset || item.sender || 'SMS',
         item_name: place.trim(),
         memo: note.trim(),
@@ -327,6 +417,44 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
                 placeholder="어디에서 썼나요"
               />
             </Field>
+
+            {type !== 'transfer' && (
+              <div className={subOptions.length > 0 ? 'grid grid-cols-2 gap-2' : ''}>
+                <Field label="분류">
+                  <div className="relative">
+                    <select
+                      value={category}
+                      onChange={(e) => {
+                        categoryTouchedRef.current = true;
+                        setCategory(e.target.value);
+                        setSubCategory('');
+                      }}
+                      className={`${inputCls} appearance-none pr-8`}
+                    >
+                      <option value="">{categoriesLoaded ? '분류 선택' : '불러오는 중…'}</option>
+                      {category && !knownCategory && <option value={category}>{category}</option>}
+                      {categoryOptions.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                    </select>
+                    <IconChevronDown size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                  </div>
+                </Field>
+                {subOptions.length > 0 && (
+                  <Field label="세부 분류">
+                    <div className="relative">
+                      <select
+                        value={subCategory}
+                        onChange={(e) => { categoryTouchedRef.current = true; setSubCategory(e.target.value); }}
+                        className={`${inputCls} appearance-none pr-8`}
+                      >
+                        <option value="">선택 안 함</option>
+                        {subOptions.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
+                      </select>
+                      <IconChevronDown size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                    </div>
+                  </Field>
+                )}
+              </div>
+            )}
 
             <Field label="메모">
               <textarea
