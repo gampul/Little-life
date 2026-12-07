@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Asset 메뉴(Ledger·통계·자산·Deploy) 데이터 조회 + React Query 캐시 키.
+ * Asset 메뉴(Ledger·통계·자산) 데이터 조회 + React Query 캐시 키.
  * 화면을 다시 열면 캐시를 바로 보여 주고(스켈레톤 깜빡임 없음), 오래됐으면 뒤에서 새로 받음.
  * 거래가 바뀌면 invalidateFinance() 로 관련 캐시를 한꺼번에 비움.
  */
@@ -15,7 +15,7 @@ export const financeKeys = {
   ledgerYearTotals: (userId: string, year: number) => [...FINANCE_KEY, 'ledger-year', userId, year] as const,
   statsYear: (userId: string, year: number) => [...FINANCE_KEY, 'stats-year', userId, year] as const,
   assets: (userId: string) => [...FINANCE_KEY, 'assets', userId] as const,
-  deploy: (userId: string) => [...FINANCE_KEY, 'deploy', userId] as const,
+  balanceRows: (userId: string) => [...FINANCE_KEY, 'balance-rows', userId] as const,
 };
 
 /** 거래·자산이 바뀐 뒤 Asset 메뉴 캐시 전부 무효화 (열린 화면은 바로 다시 받음) */
@@ -138,14 +138,30 @@ export async function fetchAssets(userId: string): Promise<AssetsData> {
   };
 }
 
-/** Deploy(투자현황) — finance_investments 전체 */
-export async function fetchDeployRows<T = Record<string, unknown>>(userId: string): Promise<T[]> {
+export interface BalanceRow {
+  date: string;
+  transaction_type: string;
+  amount: number;
+  asset: string | null;
+  transfer_asset: string | null;
+}
+
+/** 통계(자산·부채)용 — 전체 거래의 날짜·유형·금액·계좌만. 화면에서 원하는 시점까지 더해 그때 잔액을 구함 */
+export async function fetchBalanceRows(userId: string): Promise<BalanceRow[]> {
   const supabase = client();
-  const { data, error } = await supabase
-    .from('finance_investments')
-    .select('*')
-    .eq('user_id', userId)
-    .order('monthly_date', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as T[];
+  const all: BalanceRow[] = [];
+  const PAGE = 1000;
+  for (let off = 0; ; off += PAGE) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('date, transaction_type, amount, asset, transfer_asset')
+      .eq('user_id', userId)
+      .order('date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(off, off + PAGE - 1);
+    if (error) throw error;
+    all.push(...((data ?? []) as BalanceRow[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }

@@ -1,14 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { IconBuildingBank, IconChartLine, IconChartPie, IconReceipt2 } from '@tabler/icons-react';
+import { IconBuildingBank, IconChartPie, IconReceipt2 } from '@tabler/icons-react';
 
-/** Asset 메뉴 안의 네 화면 — 하단 Asset 탭과 그 위 가로 메뉴가 함께 씀 */
+/** Asset 메뉴 안의 세 화면 — 하단 Asset 탭과 그 위 가로 메뉴가 함께 씀 */
 export const ASSET_SECTIONS = [
   { href: '/ledger', label: '가계부', icon: IconReceipt2 },
   { href: '/stats', label: '통계', icon: IconChartPie },
   { href: '/assets', label: '자산', icon: IconBuildingBank },
-  { href: '/deploy', label: 'Deploy', icon: IconChartLine },
 ] as const;
 
 /** + 버튼 세로 위치: 하단 메뉴 + Asset 가로 메뉴 바로 위 */
@@ -35,7 +34,7 @@ export function AssetSectionBar({ pathname }: { pathname: string }) {
 
   return (
     <div aria-label="Asset 메뉴" role="navigation" className="border-b border-gray-200 dark:border-gray-700">
-      <div className="mx-auto grid max-w-[412px] grid-cols-4 gap-1 px-3 py-1.5">
+      <div className="mx-auto grid max-w-[412px] grid-cols-3 gap-1 px-3 py-1.5">
         {ASSET_SECTIONS.map(({ href, label, icon: Icon }) => {
           const active = current === href;
           return (

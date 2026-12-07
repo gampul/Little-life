@@ -18,7 +18,7 @@ export function FooterNav(props: FooterNavProps) {
   const pathname = usePathname();
   const assetSection = assetSectionOf(pathname);
 
-  // Asset 탭은 마지막으로 본 화면(Ledger·통계·자산·Deploy)으로 — 처음이면 Ledger
+  // Asset 탭은 마지막으로 본 화면(Ledger·통계·자산)으로 — 처음이면 Ledger
   const [assetHref, setAssetHref] = useState('/ledger');
   useEffect(() => {
     if (assetSection) {

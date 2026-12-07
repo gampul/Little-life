@@ -12,7 +12,7 @@ import { useAuth } from './AuthProvider';
 import RoutineEntryReminder from './RoutineEntryReminder';
 
 /** 메뉴를 보여 줄 화면 (로그인·기타 단독 화면 제외) */
-const NAV_PREFIXES = ['/daily', '/memo', '/ledger', '/transaction', '/stats', '/assets', '/deploy', '/ai', '/settings'];
+const NAV_PREFIXES = ['/daily', '/memo', '/ledger', '/transaction', '/stats', '/assets', '/ai', '/settings'];
 
 export function hasAppChrome(pathname: string | null): boolean {
   if (!pathname) return false;

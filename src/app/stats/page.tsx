@@ -2,16 +2,25 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { fetchStatsYear, financeKeys } from '../../lib/financeQueries';
+import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
 import { Cell, Pie, PieChart, ResponsiveContainer, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
-import { categoryIcon, toKst, won } from '../ledger/ledgerUtils';
+import { categoryIcon, kstMonthStartIso, toKst, won } from '../ledger/ledgerUtils';
+import { AUTO_ETC, AUTO_GROUPS, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
 type Mode = 'month' | 'year';
 type Kind = 'expense' | 'income';
+/** 탭: 수입·지출(기간 동안의 합계) + 자산·부채(기간 말 잔액) */
+type View = Kind | 'asset' | 'debt';
+const VIEWS: { key: View; label: string }[] = [
+  { key: 'income', label: '수입' },
+  { key: 'expense', label: '지출' },
+  { key: 'asset', label: '자산' },
+  { key: 'debt', label: '부채' },
+];
 
 interface Row {
   date: string;
@@ -87,6 +96,61 @@ function groupByCategory(list: Tx[]): CatStat[] {
     .sort((a, b) => b.total - a.total);
 }
 
+/** 자산·부채 탭의 한 그룹 (계좌 묶음) */
+interface BalGroup {
+  name: string;
+  icon: string;
+  total: number;
+  items: { name: string; amount: number }[];
+}
+
+/** until(ISO) 이전 거래만 더한 계좌별 잔액 — 수입 − 지출 − 이체 출금 + 이체 입금 (자산 화면과 같은 계산) */
+function balancesAt(rows: { ms: number; r: BalanceRow }[], untilIso: string): Map<string, number> {
+  const until = new Date(untilIso).getTime();
+  const map = new Map<string, number>();
+  const add = (name: string | null, v: number) => {
+    if (!name) return;
+    map.set(name, (map.get(name) ?? 0) + v);
+  };
+  for (const { ms, r } of rows) {
+    if (ms >= until) break; // 날짜순 정렬
+    const amt = Number(r.amount) || 0;
+    if (r.transaction_type === '수입') add(r.asset, amt);
+    else if (r.transaction_type === '지출') add(r.asset, -amt);
+    else if (r.transaction_type === '자산이체') { add(r.asset, -amt); add(r.transfer_asset, amt); }
+  }
+  return map;
+}
+
+/** 잔액이 양수인 계좌 = 자산, 음수인 계좌 = 부채 (자산 화면 상단 합계와 같은 기준). 그룹은 자산 화면과 같은 규칙 */
+function groupBalances(
+  bal: Map<string, number>,
+  side: 'asset' | 'debt',
+  categories: AssetCategory[],
+  mappings: AssetMapping[]
+): BalGroup[] {
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const mapByName = new Map(mappings.map((m) => [m.asset_name, m.category_id]));
+  const groups = new Map<string, BalGroup>();
+  for (const [name, balance] of bal) {
+    if (side === 'asset' ? balance <= 0 : balance >= 0) continue;
+    const cat = catById.get(mapByName.get(name) ?? '');
+    const auto = cat ? null : AUTO_GROUPS.find((r) => r.test(name, { asset_name: name, balance, is_debt: /대출/.test(name) })) ?? AUTO_ETC;
+    const key = cat ? cat.id : auto!.key;
+    const g = groups.get(key) ?? { name: cat ? cat.name : auto!.name, icon: cat ? '' : auto!.icon, total: 0, items: [] };
+    const amount = Math.abs(balance);
+    g.total += amount;
+    g.items.push({ name, amount });
+    groups.set(key, g);
+  }
+  const list = [...groups.values()];
+  list.forEach((g) => g.items.sort((a, b) => b.amount - a.amount));
+  return list.sort((a, b) => b.total - a.total);
+}
+
+const sumPositive = (bal: Map<string, number>) => { let t = 0; for (const v of bal.values()) if (v > 0) t += v; return t; };
+const sumNegative = (bal: Map<string, number>) => { let t = 0; for (const v of bal.values()) if (v < 0) t -= v; return t; };
+
 const RAD = Math.PI / 180;
 const OUTER_R = 88;
 const LABEL_MIN_PCT = 0.025; // 2.5% 미만 조각은 라벨 생략
@@ -156,7 +220,7 @@ export default function StatsPage() {
 
   const now = toKst(new Date().toISOString());
   const [mode, setMode] = useState<Mode>('month');
-  const [kind, setKind] = useState<Kind>('expense');
+  const [kind, setKind] = useState<View>('expense');
   const [year, setYear] = useState(now.getUTCFullYear());
   const [month, setMonth] = useState(now.getUTCMonth() + 1);
   const [openCat, setOpenCat] = useState<string | null>(null);
@@ -190,9 +254,45 @@ export default function StatsPage() {
     return { income, expense };
   }, [periodTx]);
 
-  const cats = useMemo(() => groupByCategory(periodTx.filter((t) => t.kind === kind)), [periodTx, kind]);
-  const kindTotal = kind === 'income' ? totals.income : totals.expense;
-  const pieData = useMemo(() => cats.map((c) => ({ name: c.name, value: c.total })), [cats]);
+  const isBalance = kind === 'asset' || kind === 'debt';
+  const cats = useMemo(() => (isBalance ? [] : groupByCategory(periodTx.filter((t) => t.kind === kind))), [periodTx, kind, isBalance]);
+
+  // ── 자산·부채: 전체 거래를 한 번 받아 두고, 보고 있는 기간의 끝 시점 잔액을 화면에서 계산 ──
+  const balQ = useQuery({
+    queryKey: financeKeys.balanceRows(userId ?? ''),
+    queryFn: () => fetchBalanceRows(userId!),
+    enabled: !!userId,
+  });
+  const assetsQ = useQuery({
+    queryKey: financeKeys.assets(userId ?? ''),
+    queryFn: () => fetchAssets(userId!),
+    enabled: !!userId,
+  });
+  const balRows = useMemo(
+    () => (balQ.data ? balQ.data.map((r) => ({ ms: new Date(r.date).getTime(), r })).sort((a, b) => a.ms - b.ms) : undefined),
+    [balQ.data]
+  );
+  // 기간 끝 / 시작 (KST). 시작 시점 잔액 = 직전 기간 말 잔액
+  const periodEndIso = mode === 'year' ? kstMonthStartIso(year + 1, 1) : kstMonthStartIso(year, month + 1);
+  const periodStartIso = mode === 'year' ? kstMonthStartIso(year, 1) : kstMonthStartIso(year, month);
+  const balEnd = useMemo(() => (balRows ? balancesAt(balRows, periodEndIso) : undefined), [balRows, periodEndIso]);
+  const balStart = useMemo(() => (balRows ? balancesAt(balRows, periodStartIso) : undefined), [balRows, periodStartIso]);
+  const balTotals = useMemo(() => (balEnd ? { asset: sumPositive(balEnd), debt: sumNegative(balEnd) } : null), [balEnd]);
+  const prevTotals = useMemo(() => (balStart ? { asset: sumPositive(balStart), debt: sumNegative(balStart) } : null), [balStart]);
+  const balGroups = useMemo(
+    () => (isBalance && balEnd ? groupBalances(balEnd, kind as 'asset' | 'debt', assetsQ.data?.categories ?? [], assetsQ.data?.mappings ?? []) : []),
+    [isBalance, balEnd, kind, assetsQ.data]
+  );
+  const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
+
+  const kindTotal =
+    kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
+  const pieData = useMemo(
+    () => (isBalance
+      ? balGroups.map((g) => ({ name: g.name, value: g.total, icon: g.icon }))
+      : cats.map((c) => ({ name: c.name, value: c.total, icon: categoryIcon(c.name) }))),
+    [isBalance, balGroups, cats]
+  );
   const labelPos = useMemo(() => layoutLabels(pieData, kindTotal, 150), [pieData, kindTotal]);
 
   const step = (dir: -1 | 1) => {
@@ -204,14 +304,23 @@ export default function StatsPage() {
     setYear(y);
   };
 
-  const loading = !yearTx && !error;
+  const loading = isBalance ? !balRows && !balError : !yearTx && !error;
+  const shownError = isBalance ? balError : error;
+  const tabAmount = (v: View): number | null =>
+    v === 'income' || v === 'expense'
+      ? (yearTx ? totals[v] : null)
+      : (balTotals ? balTotals[v] : null);
+  // 기간 동안의 변화 (자산·부채 탭)
+  const periodDelta = isBalance && balTotals && prevTotals ? balTotals[kind as 'asset' | 'debt'] - prevTotals[kind as 'asset' | 'debt'] : null;
+  const netWorth = balTotals ? balTotals.asset - balTotals.debt : null;
+  const isCurrentOrFuture = new Date(periodEndIso).getTime() > Date.now();
   const periodLabel = mode === 'year' ? `${year}년` : `${year}년 ${month}월`;
 
   return (
     <AuthGuard>
       <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900 pb-28">
 
-        {/* 상단 고정: 기간 · 월간/연간 · 수입/지출 탭 */}
+        {/* 상단 고정: 기간 · 월간/연간 · 수입/지출/자산/부채 탭 */}
         <div className="sticky top-16 z-40 bg-[rgb(254,252,247)]/95 dark:bg-gray-900/95 backdrop-blur">
           <div className={APP_HORIZONTAL_CONTAINER}>
             <div className="flex items-center gap-1 pt-2 pb-1">
@@ -253,27 +362,30 @@ export default function StatsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 border-b border-gray-200 dark:border-gray-700" role="tablist">
-              {(['income', 'expense'] as Kind[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="tab"
-                  aria-selected={kind === k}
-                  onClick={() => setKind(k)}
-                  className={`relative py-3 text-[15px] ${kind === k ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-400'}`}
-                >
-                  {k === 'income' ? '수입' : '지출'}
-                  <span className="ml-2 tabular-nums">{loading ? '—' : `${won(k === 'income' ? totals.income : totals.expense)}원`}</span>
-                  {kind === k && <span className="absolute inset-x-0 bottom-0 h-[3px] bg-red-500" />}
-                </button>
-              ))}
+            <div className="grid grid-cols-4 border-b border-gray-200 dark:border-gray-700" role="tablist">
+              {VIEWS.map(({ key: k, label }) => {
+                const amount = tabAmount(k);
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={kind === k}
+                    onClick={() => setKind(k)}
+                    className={`relative min-w-0 px-0.5 pt-2 pb-2.5 text-center ${kind === k ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-400'}`}
+                  >
+                    <span className="block text-[14px]">{label}</span>
+                    <span className="block truncate text-[11.5px] tabular-nums">{amount === null ? '—' : `${won(amount)}원`}</span>
+                    {kind === k && <span className="absolute inset-x-0 bottom-0 h-[3px] bg-red-500" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
         <main className={APP_HORIZONTAL_CONTAINER}>
-          {error && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{error}</div>}
+          {shownError && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{shownError}</div>}
 
           {loading ? (
             <div className="py-6">
@@ -282,12 +394,34 @@ export default function StatsPage() {
                 {[0, 1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800" />)}
               </div>
             </div>
-          ) : cats.length === 0 ? (
+          ) : pieData.length === 0 ? (
             <div className="py-20 text-center text-sm text-gray-400">
-              {periodLabel} {kind === 'expense' ? '지출' : '수입'} 기록이 없어요
+              {isBalance
+                ? `${periodLabel} 말 기준 ${kind === 'asset' ? '자산' : '부채'}이 없어요`
+                : `${periodLabel} ${kind === 'expense' ? '지출' : '수입'} 기록이 없어요`}
             </div>
           ) : (
             <>
+              {/* 자산·부채: 기준 시점 · 기간 동안의 변화 · 순자산 */}
+              {isBalance && (
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 pt-3 text-[12.5px] text-gray-500 dark:text-gray-400">
+                  <span>{isCurrentOrFuture ? '지금까지' : `${periodLabel} 말`} 기준</span>
+                  {periodDelta !== null && (
+                    <span className="tabular-nums">
+                      {mode === 'year' ? '한 해 동안' : '한 달 동안'}{' '}
+                      <span className="font-medium text-gray-800 dark:text-gray-100">
+                        {periodDelta > 0 ? '+' : periodDelta < 0 ? '−' : ''}{won(Math.abs(periodDelta))}원
+                      </span>
+                    </span>
+                  )}
+                  {netWorth !== null && (
+                    <span className="ml-auto tabular-nums">
+                      순자산 <span className="font-medium text-gray-800 dark:text-gray-100">{netWorth < 0 ? '−' : ''}{won(Math.abs(netWorth))}원</span>
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* 원형 그래프 */}
               <div className="h-[300px] border-b border-gray-200 dark:border-gray-700">
                 <ResponsiveContainer width="100%" height="100%">
@@ -302,7 +436,7 @@ export default function StatsPage() {
                       startAngle={90}
                       endAngle={-270}
                       stroke="rgb(254,252,247)"
-                      strokeWidth={cats.length > 1 ? 1 : 0}
+                      strokeWidth={pieData.length > 1 ? 1 : 0}
                       isAnimationActive={false}
                       labelLine={false}
                       label={(props: PieLabelRenderProps) => {
@@ -311,7 +445,8 @@ export default function StatsPage() {
                         const cx = Number(props.cx) || 0;
                         const cy = Number(props.cy) || 0;
                         // 라벨이 그래프 영역 밖으로 잘리지 않게 (글자 폭 대략 추정)
-                        const estW = [...`${pos.name}`].length * 12.5 + 22;
+                        const icon = pieData[Number(props.index)]?.icon ?? '';
+                        const estW = [...`${pos.name}`].length * 12.5 + (icon ? 22 : 4);
                         const rawX = cx + pos.lx;
                         const x = pos.right ? Math.min(rawX, cx * 2 - estW - 2) : Math.max(rawX, estW + 2);
                         const y = cy + pos.ly;
@@ -326,7 +461,7 @@ export default function StatsPage() {
                               fill="none"
                             />
                             <text x={x} y={y} textAnchor={pos.right ? 'start' : 'end'} className="fill-gray-800 dark:fill-gray-100">
-                              <tspan x={x} dy="-0.15em" fontSize={12} fontWeight={600}>{`${categoryIcon(pos.name)} ${pos.name}`}</tspan>
+                              <tspan x={x} dy="-0.15em" fontSize={12} fontWeight={600}>{icon ? `${icon} ${pos.name}` : pos.name}</tspan>
                               <tspan x={x} dy="1.25em" fontSize={11} className="fill-gray-500 dark:fill-gray-400">{`${(pos.pct * 100).toFixed(1)} %`}</tspan>
                             </text>
                           </g>
@@ -334,13 +469,63 @@ export default function StatsPage() {
                       }}
                       onClick={(d: { name?: string }) => d?.name && setOpenCat((o) => (o === d.name ? null : d.name!))}
                     >
-                      {cats.map((c, i) => <Cell key={c.name} fill={colorAt(i)} style={{ cursor: 'pointer' }} />)}
+                      {pieData.map((c, i) => <Cell key={c.name} fill={colorAt(i)} style={{ cursor: 'pointer' }} />)}
                     </Pie>
                   </PieChart>
                 </ResponsiveContainer>
               </div>
 
+              {/* 자산·부채: 그룹 → 계좌 */}
+              {isBalance && (
+                <>
+                  <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {balGroups.map((g, i) => {
+                      const pct = kindTotal > 0 ? (g.total / kindTotal) * 100 : 0;
+                      const open = openCat === g.name;
+                      return (
+                        <li key={g.name}>
+                          <button
+                            type="button"
+                            onClick={() => setOpenCat(open ? null : g.name)}
+                            className="flex w-full items-center gap-3 px-1 py-3.5 text-left"
+                            aria-expanded={open}
+                          >
+                            <span
+                              className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums text-gray-900"
+                              style={{ backgroundColor: colorAt(i) }}
+                            >
+                              {pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[15px] text-gray-900 dark:text-gray-100">
+                              {g.icon && <span className="mr-1">{g.icon}</span>}
+                              {g.name}
+                              <span className="ml-1.5 text-[11px] text-gray-400">{g.items.length}개</span>
+                            </span>
+                            <span className="shrink-0 text-[15px] tabular-nums text-gray-900 dark:text-gray-100">{won(g.total)}원</span>
+                          </button>
+                          {open && (
+                            <ul className="mb-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
+                              {g.items.map((it) => (
+                                <li key={it.name} className="flex items-baseline justify-between gap-2 py-1 text-[13px]">
+                                  <span className="min-w-0 truncate text-gray-600 dark:text-gray-300">{it.name}</span>
+                                  <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(it.amount)}원</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-2 text-[11px] text-gray-400">
+                    그 시점까지의 거래를 더한 계좌별 잔액이에요. 잔액이 0보다 크면 자산, 작으면 부채로 셉니다. 그룹은 자산 화면과 같아요.
+                  </p>
+                </>
+              )}
+
               {/* 항목 목록 */}
+              {!isBalance && (
+              <>
               <ul className="divide-y divide-gray-100 dark:divide-gray-800">
                 {cats.map((c, i) => {
                   const pct = kindTotal > 0 ? (c.total / kindTotal) * 100 : 0;
@@ -411,6 +596,8 @@ export default function StatsPage() {
                 })}
               </ul>
               <p className="mt-2 text-[11px] text-gray-400">자산 간 이체는 통계에서 빠져요. 항목을 누르면 세부 분류가, 세부 분류를 누르면 전체 내역이 보여요.</p>
+              </>
+              )}
             </>
           )}
         </main>
