@@ -86,6 +86,7 @@ export async function fetchLedgerYearTotals(userId: string, year: number): Promi
 }
 
 export interface StatsRow {
+  id: string;
   date: string;
   transaction_type: string;
   category: string | null;
@@ -103,7 +104,7 @@ export async function fetchStatsYear(userId: string, year: number): Promise<Stat
   for (let off = 0; ; off += PAGE) {
     const { data, error } = await supabase
       .from('transactions')
-      .select('date, transaction_type, category, sub_category, amount, asset, memo')
+      .select('id, date, transaction_type, category, sub_category, amount, asset, memo')
       .eq('user_id', userId)
       .in('transaction_type', ['수입', '지출'])
       .gte('date', kstMonthStartIso(year, 1))
