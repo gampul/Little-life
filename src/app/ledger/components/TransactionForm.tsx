@@ -27,6 +27,8 @@ interface TransactionFormProps {
   onDelete?: (id: string) => Promise<void>;
   /** 새로 추가할 때 기본 날짜 (YYYY-MM-DD, KST) */
   defaultDate?: string;
+  /** 새로 추가할 때 미리 골라 둘 자산 (자산 화면에서 계좌를 펼쳐 등록할 때) */
+  defaultAsset?: string;
 }
 
 export interface EditableTransaction {
@@ -75,7 +77,7 @@ interface AssetItem {
   is_debt: boolean;
 }
 
-export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onDelete, defaultDate }: TransactionFormProps) {
+export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onDelete, defaultDate, defaultAsset }: TransactionFormProps) {
   const { user: authUser } = useAuth();
   const [formData, setFormData] = useState<TransactionData>({
     date: kstDateString(),
@@ -202,7 +204,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
           amount: 0,
           transaction_type: '지출',
           is_transfer: false,
-          asset: '',
+          asset: defaultAsset || '',
           category: '',
           sub_category: '',
           memo: '',

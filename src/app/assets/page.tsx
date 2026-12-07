@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchAssets, financeKeys } from '../../lib/financeQueries';
-import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { fetchAssets, financeKeys, invalidateFinance } from '../../lib/financeQueries';
+import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight, IconPlus } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { getSupabase } from '../../lib/supabase';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { CategoryManager } from './components/CategoryManager';
 import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
+import { TransactionForm, kstDateString, type TransactionData } from '../ledger/components/TransactionForm';
 
 interface AssetBalance {
   asset_name: string;
@@ -88,6 +89,8 @@ export default function AssetsPage() {
   const openRef = useRef<string | null>(null); // 조회 중에 다른 계좌를 열었는지 확인용
   const [assetTx, setAssetTx] = useState<Record<string, AssetTx[] | 'loading'>>({});
   const [showGroups, setShowGroups] = useState(false);
+  // 펼친 계좌에서 바로 거래 등록 (값 = 미리 골라 둘 계좌 이름)
+  const [addFor, setAddFor] = useState<string | null>(null);
 
   useEffect(() => {
     try { setHideZero(localStorage.getItem('little-life:assets-hide-zero') === '1'); } catch {}
@@ -194,6 +197,41 @@ export default function AssetsPage() {
     loadMonth(name, ym);
   };
 
+  // 잔액을 새로 받아 캐시가 비워졌을 때, 펼쳐 둔 계좌의 달을 다시 불러온다
+  useEffect(() => {
+    if (!openAsset || !openYm || assetTx[`${openAsset}|${openYm}`]) return;
+    loadMonth(openAsset, openYm);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openAsset, openYm, assetTx]);
+
+  // 펼친 계좌에서 거래 등록 (가계부의 새 거래 추가와 같은 방식으로 저장)
+  const handleAddSubmit = async (data: TransactionData) => {
+    if (!supabase || !userId) throw new Error('로그인이 필요합니다');
+    const dateIso = data.date === kstDateString()
+      ? new Date().toISOString()
+      : new Date(`${data.date}T00:00:00+09:00`).toISOString();
+    const { error } = await supabase.from('transactions').insert({
+      user_id: userId,
+      date: dateIso,
+      amount: data.amount,
+      transaction_type: data.transaction_type,
+      is_transfer: data.is_transfer,
+      asset: data.asset,
+      transfer_asset: data.transfer_asset || null,
+      category: data.category,
+      sub_category: data.sub_category || null,
+      memo: data.memo || null,
+      currency: 'KRW',
+      source: 'app',
+    });
+    if (error) throw error;
+    // 방금 등록한 거래가 보이도록 그 달로 옮기고, 잔액·가계부·통계 캐시를 새로 받음
+    const ym = data.date.slice(0, 7);
+    if (openAsset && ym <= currentYm()) setOpenYm(ym);
+    setAssetTx({});
+    invalidateFinance(queryClient);
+  };
+
   const moveMonth = (name: string, n: number) => {
     if (!openYm) return;
     const ym = shiftYm(openYm, n);
@@ -290,8 +328,17 @@ export default function AssetsPage() {
                           </button>
                           {open && (
                             <div className="mb-1 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
-                              {/* 월 이동 */}
-                              <div className="flex items-center justify-center gap-1 pb-1">
+                              {/* 월 이동 + 이 계좌로 거래 등록 */}
+                              <div className="relative flex items-center justify-center gap-1 pb-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setAddFor(a.asset_name)}
+                                  className="absolute right-0 top-0 flex h-8 items-center gap-0.5 rounded-lg bg-gray-900 px-2 text-[12px] font-semibold text-white dark:bg-gray-100 dark:text-gray-900"
+                                  aria-label={`${a.asset_name} 거래 등록`}
+                                >
+                                  <IconPlus size={14} stroke={2.2} aria-hidden="true" />
+                                  등록
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => moveMonth(a.asset_name, -1)}
@@ -361,6 +408,13 @@ export default function AssetsPage() {
         </main>
 
       </div>
+
+      <TransactionForm
+        isOpen={addFor !== null}
+        onClose={() => setAddFor(null)}
+        onSubmit={handleAddSubmit}
+        defaultAsset={addFor ?? undefined}
+      />
 
       {userId && (
         <CategoryManager
