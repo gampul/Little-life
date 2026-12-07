@@ -13,7 +13,9 @@ import { TransactionForm, type EditableTransaction, type TransactionData } from 
 import { getSupabase } from '../../lib/supabase';
 import { AUTO_ETC, AUTO_GROUPS, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
-type Mode = 'month' | 'year';
+/** 보는 단위: 한 달 / 한 해 / 전체 누적(첫 기록 ~ 지금) */
+type Mode = 'month' | 'year' | 'all';
+const MODE_LABEL: Record<Mode, string> = { month: '월간', year: '연간', all: '전체 누적' };
 type Kind = 'expense' | 'income';
 /** 탭: 수입·지출(기간 동안의 합계) + 자산·부채(기간 말 잔액) */
 type View = Kind | 'asset' | 'debt';
@@ -36,6 +38,7 @@ interface Row {
 }
 
 interface Tx {
+  year: number; // KST
   month: number; // 1-12 (KST)
   kind: Kind;
   category: string;
@@ -68,6 +71,7 @@ function toTx(r: Row): Tx | null {
   const kind: Kind | null = r.transaction_type === '지출' ? 'expense' : r.transaction_type === '수입' ? 'income' : null;
   if (!kind) return null; // 자산이체 제외
   return {
+    year: toKst(r.date).getUTCFullYear(),
     month: toKst(r.date).getUTCMonth() + 1,
     kind,
     category: (r.category || '미분류').trim(),
@@ -252,7 +256,7 @@ function SubTrend({
   userId: string; kind: Kind; category: string; sub: string; year: number; month: number; mode: Mode; color: string;
 }) {
   const type = kind === 'income' ? '수입' : '지출';
-  const [view, setView] = useState<'month' | 'year'>(mode === 'year' ? 'year' : 'month');
+  const [view, setView] = useState<'month' | 'year'>(mode === 'month' ? 'month' : 'year');
   // 그래프에서 보는 해 — 처음에는 화면의 해, 화살표로 과거 해를 따로 넘겨 볼 수 있음
   const [chartYear, setChartYear] = useState(year);
   useEffect(() => { setChartYear(year); }, [year]);
@@ -444,10 +448,10 @@ export default function StatsPage() {
     invalidateFinance(queryClient);
   };
 
-  // 연 단위로 불러와 캐시 (월간·연간 모두 같은 데이터, 다시 열면 바로 표시)
+  // 연 단위로 불러와 캐시 (월간·연간 모두 같은 데이터, 다시 열면 바로 표시). 전체 누적은 전체 기간을 한 번에
   const yearQ = useQuery({
-    queryKey: financeKeys.statsYear(userId ?? '', year),
-    queryFn: () => fetchStatsYear(userId!, year),
+    queryKey: mode === 'all' ? financeKeys.statsAll(userId ?? '') : financeKeys.statsYear(userId ?? '', year),
+    queryFn: () => fetchStatsYear(userId!, mode === 'all' ? null : year),
     enabled: !!userId,
   });
   const error = yearQ.error ? (yearQ.error instanceof Error ? yearQ.error.message : '불러오지 못했습니다.') : null;
@@ -458,7 +462,7 @@ export default function StatsPage() {
     [yearQ.data]
   );
   const periodTx = useMemo(
-    () => (yearTx ? (mode === 'year' ? yearTx : yearTx.filter((t) => t.month === month)) : []),
+    () => (yearTx ? (mode === 'month' ? yearTx.filter((t) => t.month === month) : yearTx) : []),
     [yearTx, mode, month]
   );
 
@@ -490,8 +494,9 @@ export default function StatsPage() {
     [balQ.data]
   );
   // 기간 끝 / 시작 (KST). 시작 시점 잔액 = 직전 기간 말 잔액
-  const periodEndIso = mode === 'year' ? kstMonthStartIso(year + 1, 1) : kstMonthStartIso(year, month + 1);
-  const periodStartIso = mode === 'year' ? kstMonthStartIso(year, 1) : kstMonthStartIso(year, month);
+  // 전체 누적은 끝이 없는 기간 → 지금까지의 잔액
+  const periodEndIso = mode === 'all' ? '2999-01-01T00:00:00+09:00' : mode === 'year' ? kstMonthStartIso(year + 1, 1) : kstMonthStartIso(year, month + 1);
+  const periodStartIso = mode === 'all' ? '1900-01-01T00:00:00+09:00' : mode === 'year' ? kstMonthStartIso(year, 1) : kstMonthStartIso(year, month);
   const balEnd = useMemo(() => (balRows ? balancesAt(balRows, periodEndIso) : undefined), [balRows, periodEndIso]);
   const balStart = useMemo(() => (balRows ? balancesAt(balRows, periodStartIso) : undefined), [balRows, periodStartIso]);
   const balTotals = useMemo(() => (balEnd ? { asset: sumPositive(balEnd), debt: sumNegative(balEnd) } : null), [balEnd]);
@@ -509,11 +514,37 @@ export default function StatsPage() {
   const todayLabel = `${now.getUTCFullYear()}년 ${now.getUTCMonth() + 1}월 ${now.getUTCDate()}일`;
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
-  // ── 월별 추이 (보고 있는 해의 1~12월) — 수입·지출·자산·부채를 한 그래프에 ──
-  // 수입·지출: 그 달의 합계 / 자산·부채: 그 달 말까지 누적된 잔액. 아직 시작하지 않은 달은 비움
+  // ── 추이 그래프 — 수입·지출·자산·부채를 한 그래프에 ──
+  // 월간·연간: 보고 있는 해의 1~12월 / 전체 누적: 첫 기록이 있는 해 ~ 올해 (연도별)
+  // 수입·지출: 그 달(해)의 합계 / 자산·부채: 그 달(해) 말까지 누적된 잔액. 아직 시작하지 않은 달은 비움
   const series = useMemo(() => {
     const nowMs = Date.now();
-    return Array.from({ length: 12 }, (_, i) => {
+    type Point = { m: number; label: string; income: number | null; expense: number | null; asset: number | null; debt: number | null };
+    if (mode === 'all') {
+      const thisYear = toKst(new Date().toISOString()).getUTCFullYear();
+      const firstMs = balRows?.[0]?.ms;
+      const first = firstMs !== undefined ? toKst(new Date(firstMs).toISOString()).getUTCFullYear() : yearTx?.[0]?.year ?? thisYear;
+      const from = Math.max(Math.min(first, thisYear), thisYear - 11); // 최대 12년
+      const short = thisYear - from + 1 > 7; // 해가 많으면 '24 처럼 줄여 씀
+      return Array.from({ length: thisYear - from + 1 }, (_, i): Point => {
+        const y = from + i;
+        let income: number | null = null, expense: number | null = null, asset: number | null = null, debt: number | null = null;
+        if (yearTx) {
+          income = 0; expense = 0;
+          for (const t of yearTx) {
+            if (t.year !== y) continue;
+            if (t.kind === 'income') income += t.amount; else expense += t.amount;
+          }
+        }
+        if (balRows) {
+          const bal = balancesAt(balRows, kstMonthStartIso(y + 1, 1));
+          asset = sumPositive(bal);
+          debt = sumNegative(bal);
+        }
+        return { m: y, label: short ? `'${String(y).slice(2)}` : `${y}`, income, expense, asset, debt };
+      });
+    }
+    return Array.from({ length: 12 }, (_, i): Point => {
       const m = i + 1;
       const started = new Date(kstMonthStartIso(year, m)).getTime() <= nowMs;
       let income: number | null = null, expense: number | null = null, asset: number | null = null, debt: number | null = null;
@@ -531,11 +562,12 @@ export default function StatsPage() {
       }
       return { m, label: `${m}`, income, expense, asset, debt };
     });
-  }, [year, balRows, yearTx]);
+  }, [mode, year, balRows, yearTx]);
   const hasSeries = series.some((p) => p.income || p.expense || p.asset || p.debt);
   // 한두 달만 유난히 큰 수입·지출(목돈)이 있으면 나머지 달이 바닥에 붙어 안 보임
   // → 보통 달(중앙값의 3배 이하) 기준으로 눈금 상한을 잡고, 넘는 막대는 물결 표시로 잘라 실제 금액을 위에 적음
   const flowCap = useMemo(() => {
+    if (mode === 'all') return null; // 연도별은 막대가 몇 개뿐이라 자르지 않음
     const vals = series.flatMap((p) => [p.income, p.expense]).filter((v): v is number => !!v && v > 0).sort((a, b) => a - b);
     if (vals.length < 3) return null;
     const median = vals[Math.floor((vals.length - 1) / 2)];
@@ -547,7 +579,7 @@ export default function StatsPage() {
     const unit = 10 ** Math.floor(Math.log10(want));
     const nice = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * unit >= want) ?? 10;
     return nice * unit;
-  }, [series]);
+  }, [series, mode]);
   const plotSeries = useMemo(
     () => series.map((p) => ({
       ...p,
@@ -556,7 +588,14 @@ export default function StatsPage() {
     })),
     [series, flowCap]
   );
-  const pickMonth = (m: number) => { setMode('month'); setMonth(m); };
+  // 그래프의 막대·점을 누르면 그 달(전체 누적에서는 그 해)로 이동. i = 그래프에서 몇 번째인지(1부터)
+  const pickMonth = (i: number) => {
+    const p = series[i - 1];
+    if (!p) return;
+    if (mode === 'all') { setYear(p.m); setMode('year'); return; }
+    setMode('month');
+    setMonth(p.m);
+  };
 
   const kindTotal =
     kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
@@ -569,6 +608,7 @@ export default function StatsPage() {
   const labelPos = useMemo(() => layoutLabels(pieData, kindTotal, 150), [pieData, kindTotal]);
 
   const step = (dir: -1 | 1) => {
+    if (mode === 'all') return;
     if (mode === 'year') { setYear((y) => y + dir); return; }
     let m = month + dir, y = year;
     if (m < 1) { m = 12; y -= 1; }
@@ -587,7 +627,7 @@ export default function StatsPage() {
   const periodDelta = isBalance && balTotals && prevTotals ? balTotals[kind as 'asset' | 'debt'] - prevTotals[kind as 'asset' | 'debt'] : null;
   const netWorth = balTotals ? balTotals.asset - balTotals.debt : null;
   const isCurrentOrFuture = new Date(periodEndIso).getTime() > Date.now();
-  const periodLabel = mode === 'year' ? `${year}년` : `${year}년 ${month}월`;
+  const periodLabel = mode === 'all' ? '전체 누적' : mode === 'year' ? `${year}년` : `${year}년 ${month}월`;
 
   return (
     <AuthGuard>
@@ -597,11 +637,11 @@ export default function StatsPage() {
         <div className="sticky top-16 z-40 bg-[rgb(254,252,247)]/95 dark:bg-gray-900/95 backdrop-blur">
           <div className={APP_HORIZONTAL_CONTAINER}>
             <div className="flex items-center gap-1 pt-2 pb-1">
-              <button type="button" onClick={() => step(-1)} className="flex h-9 w-8 items-center justify-center text-gray-600 dark:text-gray-300" aria-label="이전">
+              <button type="button" onClick={() => step(-1)} disabled={mode === 'all'} className="flex h-9 w-8 items-center justify-center text-gray-600 disabled:opacity-25 dark:text-gray-300" aria-label="이전">
                 <IconChevronLeft size={20} />
               </button>
               <span className="min-w-[104px] text-center text-[17px] font-semibold tabular-nums text-gray-900 dark:text-white">{periodLabel}</span>
-              <button type="button" onClick={() => step(1)} className="flex h-9 w-8 items-center justify-center text-gray-600 dark:text-gray-300" aria-label="다음">
+              <button type="button" onClick={() => step(1)} disabled={mode === 'all'} className="flex h-9 w-8 items-center justify-center text-gray-600 disabled:opacity-25 dark:text-gray-300" aria-label="다음">
                 <IconChevronRight size={20} />
               </button>
               <div className="relative ml-auto">
@@ -612,12 +652,12 @@ export default function StatsPage() {
                   aria-haspopup="listbox"
                   aria-expanded={modeMenu}
                 >
-                  {mode === 'month' ? '월간' : '연간'}
+                  {MODE_LABEL[mode]}
                   <IconChevronDown size={14} />
                 </button>
                 {modeMenu && (
-                  <ul role="listbox" className="absolute right-0 mt-1 w-24 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg z-10">
-                    {(['month', 'year'] as Mode[]).map((m) => (
+                  <ul role="listbox" className="absolute right-0 mt-1 w-28 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg z-10">
+                    {(['month', 'year', 'all'] as Mode[]).map((m) => (
                       <li key={m}>
                         <button
                           type="button"
@@ -626,7 +666,7 @@ export default function StatsPage() {
                           onClick={() => { setMode(m); setModeMenu(false); }}
                           className={`w-full px-3 py-2 text-left text-sm ${mode === m ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-600 dark:text-gray-300'} hover:bg-gray-50 dark:hover:bg-gray-700`}
                         >
-                          {m === 'month' ? '월간' : '연간'}
+                          {MODE_LABEL[m]}
                         </button>
                       </li>
                     ))}
@@ -674,9 +714,9 @@ export default function StatsPage() {
 
           {/* 월별 추이 — 막대: 수입·지출(왼쪽 눈금) / 선: 자산·부채(오른쪽 눈금) */}
           {hasSeries && (
-            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 수입·지출·자산·부채`}>
+            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={mode === 'all' ? '연도별 수입·지출·자산·부채' : `${year}년 월별 수입·지출·자산·부채`}>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-gray-500 dark:text-gray-400">
-                <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{year}년 월별 추이</span>
+                <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{mode === 'all' ? '연도별 추이' : `${year}년 월별 추이`}</span>
                 <span className="flex items-center gap-2.5">
                   {SERIES.map((sr) => (
                     <span key={sr.key} className="inline-flex items-center gap-1">
@@ -806,8 +846,8 @@ export default function StatsPage() {
           ) : pieData.length === 0 ? (
             <div className="py-20 text-center text-sm text-gray-400">
               {isBalance
-                ? `${periodLabel} 말 기준 ${kind === 'asset' ? '자산' : '부채'}이 없어요`
-                : `${periodLabel} ${kind === 'expense' ? '지출' : '수입'} 기록이 없어요`}
+                ? `${mode === 'all' ? '지금' : `${periodLabel} 말`} 기준 ${kind === 'asset' ? '자산' : '부채'}이 없어요`
+                : `${mode === 'all' ? '' : `${periodLabel} `}${kind === 'expense' ? '지출' : '수입'} 기록이 없어요`}
             </div>
           ) : (
             <>
@@ -815,7 +855,7 @@ export default function StatsPage() {
               {isBalance && (
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 pt-3 text-[12.5px] text-gray-500 dark:text-gray-400">
                   <span>{isCurrentOrFuture ? '지금까지' : `${periodLabel} 말`} 기준</span>
-                  {periodDelta !== null && (
+                  {periodDelta !== null && mode !== 'all' && (
                     <span className="tabular-nums">
                       {mode === 'year' ? '한 해 동안' : '한 달 동안'}{' '}
                       <span className="font-medium text-gray-800 dark:text-gray-100">
@@ -1004,7 +1044,7 @@ export default function StatsPage() {
                                             aria-label={`${t.label} ${won(t.amount)}원 수정`}
                                           >
                                             <span className="shrink-0 tabular-nums text-gray-400">
-                                              {String(k.getUTCMonth() + 1).padStart(2, '0')}.{String(k.getUTCDate()).padStart(2, '0')}
+                                              {mode === 'all' ? `${String(k.getUTCFullYear()).slice(2)}.` : ''}{String(k.getUTCMonth() + 1).padStart(2, '0')}.{String(k.getUTCDate()).padStart(2, '0')}
                                             </span>
                                             <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{t.label}</span>
                                             <span className="shrink-0 tabular-nums text-gray-600 dark:text-gray-300">{won(t.amount)}원</span>
