@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
-import { Bar, BarChart, Cell, LabelList, Line, LineChart, Pie, PieChart, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
+import { Bar, Cell, ComposedChart, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
@@ -159,6 +159,14 @@ function shortWon(v: number): string {
   return Math.round(v).toLocaleString('ko-KR');
 }
 
+/** 월별 추이 그래프의 네 계열 */
+const SERIES: { key: 'income' | 'expense' | 'asset' | 'debt'; label: string; color: string; line: boolean }[] = [
+  { key: 'income', label: '수입', color: '#60a5fa', line: false },
+  { key: 'expense', label: '지출', color: '#f8695c', line: false },
+  { key: 'asset', label: '자산', color: '#059669', line: true },
+  { key: 'debt', label: '부채', color: '#7c3aed', line: true },
+];
+
 const RAD = Math.PI / 180;
 const OUTER_R = 88;
 const LABEL_MIN_PCT = 0.025; // 2.5% 미만 조각은 라벨 생략
@@ -293,30 +301,31 @@ export default function StatsPage() {
   );
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
-  // ── 월별 추이 (보고 있는 해의 1~12월) ──
+  // ── 월별 추이 (보고 있는 해의 1~12월) — 수입·지출·자산·부채를 한 그래프에 ──
   // 수입·지출: 그 달의 합계 / 자산·부채: 그 달 말까지 누적된 잔액. 아직 시작하지 않은 달은 비움
   const series = useMemo(() => {
     const nowMs = Date.now();
     return Array.from({ length: 12 }, (_, i) => {
       const m = i + 1;
       const started = new Date(kstMonthStartIso(year, m)).getTime() <= nowMs;
-      let value: number | null = null;
-      if (started) {
-        if (isBalance) {
-          if (balRows) {
-            const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
-            value = kind === 'asset' ? sumPositive(bal) : sumNegative(bal);
-          }
-        } else if (yearTx) {
-          value = 0;
-          for (const t of yearTx) if (t.month === m && t.kind === kind) value += t.amount;
+      let income: number | null = null, expense: number | null = null, asset: number | null = null, debt: number | null = null;
+      if (started && yearTx) {
+        income = 0; expense = 0;
+        for (const t of yearTx) {
+          if (t.month !== m) continue;
+          if (t.kind === 'income') income += t.amount; else expense += t.amount;
         }
       }
-      return { m, label: `${m}`, value };
+      if (started && balRows) {
+        const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
+        asset = sumPositive(bal);
+        debt = sumNegative(bal);
+      }
+      return { m, label: `${m}`, income, expense, asset, debt };
     });
-  }, [year, isBalance, balRows, yearTx, kind]);
-  const hasSeries = series.some((p) => p.value !== null && p.value !== 0);
-  const viewLabel = VIEWS.find((v) => v.key === kind)?.label ?? '';
+  }, [year, balRows, yearTx]);
+  const hasSeries = series.some((p) => p.income || p.expense || p.asset || p.debt);
+  const pickMonth = (m: number) => { setMode('month'); setMonth(m); };
 
   const kindTotal =
     kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
@@ -420,23 +429,68 @@ export default function StatsPage() {
         <main className={APP_HORIZONTAL_CONTAINER}>
           {shownError && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{shownError}</div>}
 
-          {/* 월별 추이 */}
-          {!loading && hasSeries && (
-            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 ${viewLabel}`}>
-              <div className="flex items-baseline justify-between text-[12.5px] text-gray-500 dark:text-gray-400">
-                <span className="font-medium text-gray-800 dark:text-gray-100">{year}년 월별 {viewLabel}</span>
-                <span>{isBalance ? '매달 말까지 누적된 잔액' : '그 달의 합계'}</span>
+          {/* 월별 추이 — 막대: 수입·지출(왼쪽 눈금) / 선: 자산·부채(오른쪽 눈금) */}
+          {hasSeries && (
+            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 수입·지출·자산·부채`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-gray-500 dark:text-gray-400">
+                <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{year}년 월별 추이</span>
+                <span className="flex items-center gap-2.5">
+                  {SERIES.map((sr) => (
+                    <span key={sr.key} className="inline-flex items-center gap-1">
+                      {sr.line
+                        ? <span aria-hidden="true" className="inline-block h-[2.5px] w-3.5 rounded-full" style={{ backgroundColor: sr.color }} />
+                        : <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: sr.color }} />}
+                      {sr.label}
+                    </span>
+                  ))}
+                </span>
               </div>
-              <div className="h-[150px] [&_*:focus]:outline-none">
+              <div className="mt-1 h-[190px] [&_*:focus]:outline-none">
                 <ResponsiveContainer width="100%" height="100%">
-                  {isBalance ? (
-                    <LineChart data={series} margin={{ top: 22, right: 16, bottom: 0, left: 16 }}>
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
-                      <YAxis hide domain={['auto', 'auto']} padding={{ top: 4, bottom: 10 }} />
+                  <ComposedChart data={series} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%" barGap={1}>
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+                    <YAxis
+                      yAxisId="flow"
+                      width={38}
+                      tickLine={false}
+                      axisLine={false}
+                      tickCount={4}
+                      tick={{ fontSize: 9, fill: '#9ca3af' }}
+                      tickFormatter={(v: number) => shortWon(v).replace(/(\.\d*?)0+억$/, '$1억').replace(/\.억$/, '억')}
+                    />
+                    <YAxis
+                      yAxisId="stock"
+                      orientation="right"
+                      width={40}
+                      tickLine={false}
+                      axisLine={false}
+                      tickCount={4}
+                      domain={['auto', 'auto']}
+                      tick={{ fontSize: 9, fill: '#9ca3af' }}
+                      tickFormatter={(v: number) => shortWon(v).replace(/(\.\d*?)0+억$/, '$1억').replace(/\.억$/, '억')}
+                    />
+                    {mode === 'month' && (
+                      <ReferenceArea yAxisId="flow" x1={`${month}`} x2={`${month}`} fill="#9ca3af" fillOpacity={0.16} strokeOpacity={0} />
+                    )}
+                    {SERIES.filter((sr) => !sr.line).map((sr) => (
+                      <Bar
+                        key={sr.key}
+                        yAxisId="flow"
+                        dataKey={sr.key}
+                        fill={sr.color}
+                        radius={[2, 2, 0, 0]}
+                        isAnimationActive={false}
+                        onClick={(_d: unknown, i: number) => pickMonth(i + 1)}
+                        style={{ cursor: 'pointer' }}
+                      />
+                    ))}
+                    {SERIES.filter((sr) => sr.line).map((sr) => (
                       <Line
-                        dataKey="value"
+                        key={sr.key}
+                        yAxisId="stock"
+                        dataKey={sr.key}
                         type="monotone"
-                        stroke={kind === 'asset' ? '#2563eb' : '#ef4444'}
+                        stroke={sr.color}
                         strokeWidth={2}
                         isAnimationActive={false}
                         activeDot={false}
@@ -448,55 +502,23 @@ export default function StatsPage() {
                               key={d.index}
                               cx={d.cx}
                               cy={d.cy}
-                              r={sel ? 4.5 : 2.5}
-                              fill={kind === 'asset' ? '#2563eb' : '#ef4444'}
+                              r={sel ? 4 : 2.2}
+                              fill={sr.color}
                               stroke="rgb(254,252,247)"
-                              strokeWidth={sel ? 2 : 0}
+                              strokeWidth={sel ? 1.5 : 0}
                               style={{ cursor: 'pointer' }}
-                              onClick={() => { setMode('month'); setMonth((d.index ?? 0) + 1); }}
+                              onClick={() => pickMonth((d.index ?? 0) + 1)}
                             />
                           );
                         }}
-                      >
-                        <LabelList
-                          dataKey="value"
-                          position="top"
-                          offset={7}
-                          fontSize={9}
-                          className="fill-gray-600 dark:fill-gray-300"
-                          formatter={(v: unknown) => (typeof v === 'number' ? shortWon(v) : '')}
-                        />
-                      </Line>
-                    </LineChart>
-                  ) : (
-                    <BarChart data={series} margin={{ top: 16, right: 2, bottom: 0, left: 2 }} barCategoryGap="18%">
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
-                      <YAxis hide />
-                      <Bar
-                        dataKey="value"
-                        radius={[3, 3, 0, 0]}
-                        isAnimationActive={false}
-                        onClick={(_d: unknown, i: number) => { setMode('month'); setMonth(i + 1); }}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        {series.map((p) => {
-                          const base = kind === 'income' ? '#3b82f6' : '#f8695c';
-                          const dim = mode === 'month' && p.m !== month;
-                          return <Cell key={p.m} fill={base} fillOpacity={dim ? 0.35 : 1} />;
-                        })}
-                        <LabelList
-                          dataKey="value"
-                          position="top"
-                          offset={4}
-                          fontSize={9}
-                          className="fill-gray-600 dark:fill-gray-300"
-                          formatter={(v: unknown) => (typeof v === 'number' && v > 0 ? shortWon(v) : '')}
-                        />
-                      </Bar>
-                    </BarChart>
-                  )}
+                      />
+                    ))}
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
+              <p className="pb-1 text-[11px] text-gray-400">
+                막대는 그 달의 수입·지출(왼쪽 눈금), 선은 그 달 말까지 누적된 자산·부채(오른쪽 눈금)예요. 달을 누르면 그 달로 이동해요.
+              </p>
             </section>
           )}
 
