@@ -325,6 +325,29 @@ export default function StatsPage() {
     });
   }, [year, balRows, yearTx]);
   const hasSeries = series.some((p) => p.income || p.expense || p.asset || p.debt);
+  // 한두 달만 유난히 큰 수입·지출(목돈)이 있으면 나머지 달이 바닥에 붙어 안 보임
+  // → 보통 달(중앙값의 3배 이하) 기준으로 눈금 상한을 잡고, 넘는 막대는 물결 표시로 잘라 실제 금액을 위에 적음
+  const flowCap = useMemo(() => {
+    const vals = series.flatMap((p) => [p.income, p.expense]).filter((v): v is number => !!v && v > 0).sort((a, b) => a - b);
+    if (vals.length < 3) return null;
+    const median = vals[Math.floor((vals.length - 1) / 2)];
+    const limit = median * 3;
+    if (vals[vals.length - 1] <= limit) return null;
+    const normalMax = Math.max(...vals.filter((v) => v <= limit));
+    // 보통 달 최댓값보다 20% 이상 여유를 둔 딱 떨어지는 금액
+    const want = normalMax * 1.2;
+    const unit = 10 ** Math.floor(Math.log10(want));
+    const nice = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * unit >= want) ?? 10;
+    return nice * unit;
+  }, [series]);
+  const plotSeries = useMemo(
+    () => series.map((p) => ({
+      ...p,
+      incomePlot: p.income !== null && flowCap ? Math.min(p.income, flowCap) : p.income,
+      expensePlot: p.expense !== null && flowCap ? Math.min(p.expense, flowCap) : p.expense,
+    })),
+    [series, flowCap]
+  );
   const pickMonth = (m: number) => { setMode('month'); setMonth(m); };
 
   const kindTotal =
@@ -447,11 +470,13 @@ export default function StatsPage() {
               </div>
               <div className="mt-1 h-[190px] [&_*:focus]:outline-none">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={series} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%" barGap={1}>
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+                  <ComposedChart data={plotSeries} margin={{ top: 16, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%" barGap={1}>
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} padding={{ left: 6, right: 6 }} tick={{ fontSize: 10, fill: '#9ca3af' }} />
                     <YAxis
                       yAxisId="flow"
                       width={38}
+                      domain={flowCap ? [0, flowCap] : [0, 'auto']}
+                      ticks={flowCap ? [0, flowCap / 2, flowCap] : undefined}
                       tickLine={false}
                       axisLine={false}
                       tickCount={4}
@@ -476,12 +501,36 @@ export default function StatsPage() {
                       <Bar
                         key={sr.key}
                         yAxisId="flow"
-                        dataKey={sr.key}
+                        dataKey={`${sr.key}Plot`}
                         fill={sr.color}
-                        radius={[2, 2, 0, 0]}
                         isAnimationActive={false}
                         onClick={(_d: unknown, i: number) => pickMonth(i + 1)}
                         style={{ cursor: 'pointer' }}
+                        shape={(b: { x?: number; y?: number; width?: number; height?: number; payload?: Record<string, number | string | null> }) => {
+                          const x = Number(b.x) || 0, y = Number(b.y) || 0, w = Number(b.width) || 0, h = Number(b.height) || 0;
+                          if (h <= 0 || w <= 0) return <g />;
+                          const actual = Number(b.payload?.[sr.key]) || 0;
+                          const cut = flowCap !== null && actual > flowCap;
+                          const r = Math.min(2, w / 2);
+                          // 잘린 자리: 위에서 9~16px 을 배경색으로 비우고 물결 두 줄 (막대보다 양쪽 4px 넓게)
+                          const x0 = x - 4, ww = w + 8;
+                          const wave = (yy: number) => `M${x0},${yy}q${ww / 4},-3.5 ${ww / 2},0t${ww / 2},0`;
+                          return (
+                            <g>
+                              <path d={`M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`} fill={sr.color} />
+                              {cut && (
+                                <>
+                                  <rect x={x - 1} y={y + 9} width={w + 2} height={7} className="fill-[rgb(254,252,247)] dark:fill-gray-900" />
+                                  <path d={wave(y + 9)} fill="none" stroke={sr.color} strokeWidth={1.6} strokeLinecap="round" />
+                                  <path d={wave(y + 16)} fill="none" stroke={sr.color} strokeWidth={1.6} strokeLinecap="round" />
+                                  <text x={x + w / 2} y={y - 4} textAnchor="middle" fontSize={9} fontWeight={600} fill={sr.color}>
+                                    {shortWon(actual)}
+                                  </text>
+                                </>
+                              )}
+                            </g>
+                          );
+                        }}
                       />
                     ))}
                     {SERIES.filter((sr) => sr.line).map((sr) => (
@@ -518,6 +567,7 @@ export default function StatsPage() {
               </div>
               <p className="pb-1 text-[11px] text-gray-400">
                 막대는 그 달의 수입·지출(왼쪽 눈금), 선은 그 달 말까지 누적된 자산·부채(오른쪽 눈금)예요. 달을 누르면 그 달로 이동해요.
+                {flowCap !== null && ' 물결(~) 표시가 있는 막대는 유난히 큰 달이라 잘라서 그렸고, 실제 금액은 막대 위에 적었어요.'}
               </p>
             </section>
           )}
