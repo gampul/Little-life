@@ -302,6 +302,13 @@ export default function StatsPage() {
     () => (isBalance && balEnd ? groupBalances(balEnd, kind as 'asset' | 'debt', assetsQ.data?.categories ?? [], assetsQ.data?.mappings ?? []) : []),
     [isBalance, balEnd, kind, assetsQ.data]
   );
+  // 오늘(지금) 기준 순자산 — 보고 있는 기간과 상관없이 항상 표시
+  const nowNet = useMemo(() => {
+    if (!balRows) return null;
+    const bal = balancesAt(balRows, new Date(Date.now() + 1).toISOString());
+    return sumPositive(bal) - sumNegative(bal);
+  }, [balRows]);
+  const todayLabel = `${now.getUTCFullYear()}년 ${now.getUTCMonth() + 1}월 ${now.getUTCDate()}일`;
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
   // ── 월별 추이 (보고 있는 해의 1~12월) — 수입·지출·자산·부채를 한 그래프에 ──
@@ -455,6 +462,18 @@ export default function StatsPage() {
         <main className={APP_HORIZONTAL_CONTAINER}>
           {shownError && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{shownError}</div>}
 
+          {/* 오늘 기준 순자산 */}
+          {nowNet !== null && (
+            <div className="flex items-baseline justify-between gap-2 border-b border-gray-200 py-3 dark:border-gray-700">
+              <span className="text-[13px] text-gray-500 dark:text-gray-400">
+                순자산 <span className="text-[12px] text-gray-400">{todayLabel} 현재</span>
+              </span>
+              <span className="text-[19px] font-semibold tabular-nums tracking-tight text-gray-900 dark:text-white">
+                {nowNet < 0 ? '−' : ''}{won(Math.abs(nowNet))}원
+              </span>
+            </div>
+          )}
+
           {/* 월별 추이 — 막대: 수입·지출(왼쪽 눈금) / 선: 자산·부채(오른쪽 눈금) */}
           {hasSeries && (
             <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 수입·지출·자산·부채`}>
@@ -576,10 +595,6 @@ export default function StatsPage() {
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
-              <p className="pb-1 text-[11px] text-gray-400">
-                막대는 그 달의 수입·지출(왼쪽 눈금), 선은 그 달 말까지 누적된 자산·부채(오른쪽 눈금)예요. 달을 누르면 그 달로 이동해요.
-                {flowCap !== null && ' 물결(~) 표시가 있는 막대는 유난히 큰 달이라 잘라서 그렸고, 실제 금액은 막대 위에 적었어요.'}
-              </p>
             </section>
           )}
 
@@ -791,7 +806,6 @@ export default function StatsPage() {
                   );
                 })}
               </ul>
-              <p className="mt-2 text-[11px] text-gray-400">자산 간 이체는 통계에서 빠져요. 항목을 누르면 세부 분류가, 세부 분류를 누르면 전체 내역이 보여요.</p>
               </>
               )}
             </>
