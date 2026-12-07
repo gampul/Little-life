@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
-import { Bar, Cell, ComposedChart, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
+import { Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
@@ -159,12 +159,15 @@ function shortWon(v: number): string {
   return Math.round(v).toLocaleString('ko-KR');
 }
 
-/** 월별 추이 그래프의 네 계열 */
-const SERIES: { key: 'income' | 'expense' | 'asset' | 'debt'; label: string; color: string; line: boolean }[] = [
-  { key: 'income', label: '수입', color: '#60a5fa', line: false },
-  { key: 'expense', label: '지출', color: '#f8695c', line: false },
-  { key: 'asset', label: '자산', color: '#059669', line: true },
-  { key: 'debt', label: '부채', color: '#7c3aed', line: true },
+/**
+ * 월별 추이 그래프의 네 계열 — 크림색 바탕에 맞춘 차분한 색
+ * 막대는 흐린 청회색·테라코타, 선은 먹색(자산, 글자색을 따라 다크 모드에서는 밝게)·황동색(부채, 점선)
+ */
+const SERIES: { key: 'income' | 'expense' | 'asset' | 'debt'; label: string; color: string; line: boolean; dash?: string }[] = [
+  { key: 'income', label: '수입', color: '#8fa6bd', line: false },
+  { key: 'expense', label: '지출', color: '#d9a08f', line: false },
+  { key: 'asset', label: '자산', color: 'currentColor', line: true },
+  { key: 'debt', label: '부채', color: '#b08d57', line: true, dash: '4 3' },
 ];
 
 const RAD = Math.PI / 180;
@@ -461,16 +464,21 @@ export default function StatsPage() {
                   {SERIES.map((sr) => (
                     <span key={sr.key} className="inline-flex items-center gap-1">
                       {sr.line
-                        ? <span aria-hidden="true" className="inline-block h-[2.5px] w-3.5 rounded-full" style={{ backgroundColor: sr.color }} />
-                        : <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: sr.color }} />}
+                        ? (
+                          <svg aria-hidden="true" width="16" height="6" className="text-gray-800 dark:text-gray-100">
+                            <line x1="1" y1="3" x2="15" y2="3" stroke={sr.color} strokeWidth="1.8" strokeLinecap="round" strokeDasharray={sr.dash} />
+                          </svg>
+                        )
+                        : <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: sr.color }} />}
                       {sr.label}
                     </span>
                   ))}
                 </span>
               </div>
-              <div className="mt-1 h-[190px] [&_*:focus]:outline-none">
+              <div className="mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={plotSeries} margin={{ top: 16, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%" barGap={1}>
+                  <ComposedChart data={plotSeries} margin={{ top: 16, right: 0, bottom: 0, left: 0 }} barCategoryGap="18%" barGap={2}>
+                    <CartesianGrid yAxisId="flow" vertical={false} stroke="currentColor" strokeOpacity={0.07} />
                     <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} padding={{ left: 6, right: 6 }} tick={{ fontSize: 10, fill: '#9ca3af' }} />
                     <YAxis
                       yAxisId="flow"
@@ -495,7 +503,7 @@ export default function StatsPage() {
                       tickFormatter={(v: number) => shortWon(v).replace(/(\.\d*?)0+억$/, '$1억').replace(/\.억$/, '억')}
                     />
                     {mode === 'month' && (
-                      <ReferenceArea yAxisId="flow" x1={`${month}`} x2={`${month}`} fill="#9ca3af" fillOpacity={0.16} strokeOpacity={0} />
+                      <ReferenceArea yAxisId="flow" x1={`${month}`} x2={`${month}`} fill="currentColor" fillOpacity={0.05} strokeOpacity={0} />
                     )}
                     {SERIES.filter((sr) => !sr.line).map((sr) => (
                       <Bar
@@ -511,7 +519,7 @@ export default function StatsPage() {
                           if (h <= 0 || w <= 0) return <g />;
                           const actual = Number(b.payload?.[sr.key]) || 0;
                           const cut = flowCap !== null && actual > flowCap;
-                          const r = Math.min(2, w / 2);
+                          const r = Math.min(3, w / 2);
                           // 잘린 자리: 위에서 9~16px 을 배경색으로 비우고 물결 두 줄 (막대보다 양쪽 4px 넓게)
                           const x0 = x - 4, ww = w + 8;
                           const wave = (yy: number) => `M${x0},${yy}q${ww / 4},-3.5 ${ww / 2},0t${ww / 2},0`;
@@ -521,9 +529,9 @@ export default function StatsPage() {
                               {cut && (
                                 <>
                                   <rect x={x - 1} y={y + 9} width={w + 2} height={7} className="fill-[rgb(254,252,247)] dark:fill-gray-900" />
-                                  <path d={wave(y + 9)} fill="none" stroke={sr.color} strokeWidth={1.6} strokeLinecap="round" />
-                                  <path d={wave(y + 16)} fill="none" stroke={sr.color} strokeWidth={1.6} strokeLinecap="round" />
-                                  <text x={x + w / 2} y={y - 4} textAnchor="middle" fontSize={9} fontWeight={600} fill={sr.color}>
+                                  <path d={wave(y + 9)} fill="none" stroke={sr.color} strokeWidth={1.4} strokeLinecap="round" />
+                                  <path d={wave(y + 16)} fill="none" stroke={sr.color} strokeWidth={1.4} strokeLinecap="round" />
+                                  <text x={x + w / 2} y={y - 4} textAnchor="middle" fontSize={9} fontWeight={600} className="fill-gray-600 dark:fill-gray-300">
                                     {shortWon(actual)}
                                   </text>
                                 </>
@@ -540,21 +548,24 @@ export default function StatsPage() {
                         dataKey={sr.key}
                         type="monotone"
                         stroke={sr.color}
-                        strokeWidth={2}
+                        strokeWidth={1.6}
+                        strokeDasharray={sr.dash}
+                        strokeLinecap="round"
                         isAnimationActive={false}
                         activeDot={false}
                         dot={(d: { cx?: number; cy?: number; index?: number; value?: number | null }) => {
                           if (d.value === null || d.value === undefined || d.cx === undefined || d.cy === undefined) return <g key={d.index} />;
                           const sel = mode === 'month' && d.index === month - 1;
+                          // 고른 달만 속이 빈 점으로 표시. 나머지는 누를 자리만 두고 안 보이게
                           return (
                             <circle
                               key={d.index}
                               cx={d.cx}
                               cy={d.cy}
-                              r={sel ? 4 : 2.2}
-                              fill={sr.color}
-                              stroke="rgb(254,252,247)"
-                              strokeWidth={sel ? 1.5 : 0}
+                              r={sel ? 3.5 : 7}
+                              stroke={sr.color}
+                              strokeWidth={sel ? 1.6 : 0}
+                              className={sel ? 'fill-[rgb(254,252,247)] dark:fill-gray-900' : 'fill-transparent'}
                               style={{ cursor: 'pointer' }}
                               onClick={() => pickMonth((d.index ?? 0) + 1)}
                             />
