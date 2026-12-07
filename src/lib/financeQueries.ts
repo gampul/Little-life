@@ -14,6 +14,7 @@ export const financeKeys = {
   ledgerMonth: (userId: string, year: number, month: number) => [...FINANCE_KEY, 'ledger-month', userId, year, month] as const,
   ledgerYearTotals: (userId: string, year: number) => [...FINANCE_KEY, 'ledger-year', userId, year] as const,
   statsYear: (userId: string, year: number) => [...FINANCE_KEY, 'stats-year', userId, year] as const,
+  statsAll: (userId: string) => [...FINANCE_KEY, 'stats-all', userId] as const,
   assets: (userId: string) => [...FINANCE_KEY, 'assets', userId] as const,
   balanceRows: (userId: string) => [...FINANCE_KEY, 'balance-rows', userId] as const,
   categoryHistory: (userId: string, type: string, category: string) => [...FINANCE_KEY, 'category-history', userId, type, category] as const,
@@ -96,8 +97,8 @@ export interface StatsRow {
   memo?: string | null;
 }
 
-/** 통계용 — 그 해 수입·지출 원본 행 */
-export async function fetchStatsYear(userId: string, year: number): Promise<StatsRow[]> {
+/** 통계용 — 그 해 수입·지출 원본 행 (year 가 null 이면 전체 기간) */
+export async function fetchStatsYear(userId: string, year: number | null): Promise<StatsRow[]> {
   const supabase = client();
   const all: StatsRow[] = [];
   const PAGE = 1000;
@@ -107,9 +108,10 @@ export async function fetchStatsYear(userId: string, year: number): Promise<Stat
       .select('id, date, transaction_type, category, sub_category, amount, asset, memo')
       .eq('user_id', userId)
       .in('transaction_type', ['수입', '지출'])
-      .gte('date', kstMonthStartIso(year, 1))
-      .lt('date', kstMonthStartIso(year + 1, 1))
+      .gte('date', year === null ? '1900-01-01T00:00:00+09:00' : kstMonthStartIso(year, 1))
+      .lt('date', year === null ? '2999-01-01T00:00:00+09:00' : kstMonthStartIso(year + 1, 1))
       .order('date', { ascending: true })
+      .order('id', { ascending: true })
       .range(off, off + PAGE - 1);
     if (error) throw error;
     all.push(...((data ?? []) as StatsRow[]));
