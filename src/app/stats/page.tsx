@@ -1,14 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { fetchAssets, fetchBalanceRows, fetchCategoryHistory, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchAssets, fetchBalanceRows, fetchCategoryHistory, fetchStatsYear, financeKeys, invalidateFinance, type BalanceRow } from '../../lib/financeQueries';
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
-import { categoryIcon, kstMonthStartIso, toKst, won } from '../ledger/ledgerUtils';
+import { categoryIcon, kstMonthStartIso, kstYmd, toKst, won } from '../ledger/ledgerUtils';
+import { TransactionForm, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
+import { getSupabase } from '../../lib/supabase';
 import { AUTO_ETC, AUTO_GROUPS, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
 type Mode = 'month' | 'year';
@@ -23,6 +25,7 @@ const VIEWS: { key: View; label: string }[] = [
 ];
 
 interface Row {
+  id: string;
   date: string;
   transaction_type: string;
   category: string | null;
@@ -40,6 +43,8 @@ interface Tx {
   amount: number;
   date: string;
   label: string;
+  /** 눌러서 수정할 때 쓰는 원본 */
+  raw: Row;
 }
 
 interface CatStat {
@@ -70,6 +75,7 @@ function toTx(r: Row): Tx | null {
     amount: Number(r.amount) || 0,
     date: r.date,
     label: (r.memo || '').trim() || (r.asset || '').trim() || '-',
+    raw: r,
   };
 }
 
@@ -387,6 +393,56 @@ export default function StatsPage() {
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [modeMenu, setModeMenu] = useState(false);
+
+  // ── 내역을 눌러 수정 (가계부의 거래 입력 폼) ──
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<EditableTransaction | null>(null);
+  const openEdit = (r: Row) => {
+    setEditing({
+      id: r.id,
+      date: r.date,
+      amount: Number(r.amount) || 0,
+      transaction_type: r.transaction_type === '수입' ? '수입' : '지출',
+      is_transfer: false,
+      asset: r.asset || '',
+      transfer_asset: null,
+      category: r.category || '',
+      sub_category: r.sub_category,
+      memo: r.memo,
+    });
+  };
+  const handleEditSubmit = async (data: TransactionData) => {
+    const supabase = getSupabase();
+    if (!supabase || !userId || !editing) throw new Error('로그인이 필요합니다');
+    // 날짜 그대로면 시각 유지, 바꾸면 원래 시:분:초를 새 날짜에 붙임 (가계부와 같은 방식)
+    const dateIso = kstYmd(editing.date) === data.date
+      ? editing.date
+      : new Date(`${data.date}T${toKst(editing.date).toISOString().slice(11, 19)}+09:00`).toISOString();
+    const { error: upErr } = await supabase
+      .from('transactions')
+      .update({
+        date: dateIso,
+        amount: data.amount,
+        transaction_type: data.transaction_type,
+        is_transfer: data.is_transfer,
+        asset: data.asset,
+        transfer_asset: data.transfer_asset || null,
+        category: data.category,
+        sub_category: data.sub_category || null,
+        memo: data.memo || null,
+      })
+      .eq('id', editing.id)
+      .eq('user_id', userId);
+    if (upErr) throw upErr;
+    invalidateFinance(queryClient);
+  };
+  const handleEditDelete = async (id: string) => {
+    const supabase = getSupabase();
+    if (!supabase || !userId) return;
+    const { error: delErr } = await supabase.from('transactions').delete().eq('id', id).eq('user_id', userId);
+    if (delErr) throw delErr;
+    invalidateFinance(queryClient);
+  };
 
   // 연 단위로 불러와 캐시 (월간·연간 모두 같은 데이터, 다시 열면 바로 표시)
   const yearQ = useQuery({
@@ -940,12 +996,19 @@ export default function StatsPage() {
                                     {s.items.map((t, idx) => {
                                       const k = toKst(t.date);
                                       return (
-                                        <li key={`${t.date}-${idx}`} className="flex items-baseline gap-2 py-0.5 text-[12px]">
-                                          <span className="shrink-0 tabular-nums text-gray-400">
-                                            {String(k.getUTCMonth() + 1).padStart(2, '0')}.{String(k.getUTCDate()).padStart(2, '0')}
-                                          </span>
-                                          <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{t.label}</span>
-                                          <span className="shrink-0 tabular-nums text-gray-600 dark:text-gray-300">{won(t.amount)}원</span>
+                                        <li key={t.raw.id || `${t.date}-${idx}`}>
+                                          <button
+                                            type="button"
+                                            onClick={() => openEdit(t.raw)}
+                                            className="flex w-full items-baseline gap-2 rounded py-1 text-left text-[12px] hover:bg-gray-100 dark:hover:bg-gray-700/50"
+                                            aria-label={`${t.label} ${won(t.amount)}원 수정`}
+                                          >
+                                            <span className="shrink-0 tabular-nums text-gray-400">
+                                              {String(k.getUTCMonth() + 1).padStart(2, '0')}.{String(k.getUTCDate()).padStart(2, '0')}
+                                            </span>
+                                            <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{t.label}</span>
+                                            <span className="shrink-0 tabular-nums text-gray-600 dark:text-gray-300">{won(t.amount)}원</span>
+                                          </button>
                                         </li>
                                       );
                                     })}
@@ -966,6 +1029,14 @@ export default function StatsPage() {
           )}
         </main>
       </div>
+
+      <TransactionForm
+        isOpen={editing !== null}
+        onClose={() => setEditing(null)}
+        onSubmit={handleEditSubmit}
+        editing={editing}
+        onDelete={handleEditDelete}
+      />
     </AuthGuard>
   );
 }
