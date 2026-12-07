@@ -102,6 +102,7 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
   const handleConfirmPending = useCallback(async (id: string, updates: {
     transaction_type: TransactionType;
     category: string;
+    sub_category: string | null;
     asset: string;
     memo: string;
     amount: number;
@@ -155,11 +156,8 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
           date: dateIso,
           asset,
           category: updates.category || typeKo,
-          // 배당 알림: 지난 기록에서 찾은 세부 분류 (분류를 바꾸지 않았을 때만)
-          sub_category:
-            item?.parsed_data && updates.category === item.category && typeof item.parsed_data.suggested_sub_category === 'string'
-              ? (item.parsed_data.suggested_sub_category as string)
-              : null,
+          // 팝업에서 고른 세부 분류 (배당 알림은 지난 기록에서 찾은 값이 미리 들어가 있음)
+          sub_category: updates.sub_category || null,
           transaction_type: typeKo,
           is_transfer: updates.transaction_type === 'transfer',
           transfer_asset: null,
@@ -223,6 +221,7 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
   // ── 임시저장: DB에 현재 편집 내용 저장 + 큐 뒤로 이동 ──
   const handleTempSavePending = useCallback(async (id: string, updates: {
     transaction_type: TransactionType | null;
+    category: string;
     asset: string;
     item_name: string;
     memo: string;
@@ -239,6 +238,8 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
         .from('pending_transactions')
         .update({
           transaction_type: updates.transaction_type,
+          // 분류를 골랐을 때만 덮어씀 (안 골랐으면 받은 값 유지)
+          ...(updates.category ? { category: updates.category } : {}),
           item_name: updates.item_name || null,
           memo: updates.memo || null,
           amount: updates.amount,
