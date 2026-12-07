@@ -49,10 +49,13 @@ interface CatStat {
   subs: { name: string; total: number; count: number; items: Tx[] }[];
 }
 
-/** 큰 항목부터 빨강 → 주황 → 노랑 → 연두 → 초록 → 청록 → 파랑 → 보라 */
+/**
+ * 원형 그래프 색 — 월별 추이 그래프와 같은 차분한 톤 (크림색 바탕 기준).
+ * 큰 항목부터 테라코타 → 청회색 → 모래 → 세이지 → 모브 … 이웃한 조각끼리 색상이 겹치지 않게 따뜻한 색·차가운 색을 번갈아 둠
+ */
 const PALETTE = [
-  '#f8695c', '#fb914b', '#fdcb47', '#f7e23e', '#c9e64a', '#6fd06b',
-  '#4fdfd1', '#58b6f0', '#7a8cf2', '#a77af0', '#d77ae0', '#f07aa8',
+  '#d9a08f', '#8fa6bd', '#d3ba85', '#8fae9f', '#b99db4', '#7d91a6',
+  '#e3cdb0', '#a9bfae', '#b58a98', '#bfcad6', '#a39c8d', '#e2c4bb',
 ];
 const colorAt = (i: number) => PALETTE[i % PALETTE.length];
 
