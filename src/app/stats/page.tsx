@@ -247,37 +247,79 @@ function SubTrend({
 }) {
   const type = kind === 'income' ? '수입' : '지출';
   const [view, setView] = useState<'month' | 'year'>(mode === 'year' ? 'year' : 'month');
+  // 그래프에서 보는 해 — 처음에는 화면의 해, 화살표로 과거 해를 따로 넘겨 볼 수 있음
+  const [chartYear, setChartYear] = useState(year);
+  useEffect(() => { setChartYear(year); }, [year]);
+  const thisYear = toKst(new Date().toISOString()).getUTCFullYear();
   const q = useQuery({
     queryKey: financeKeys.categoryHistory(userId, type, category),
     queryFn: () => fetchCategoryHistory(userId, type, category === '미분류' ? null : category),
   });
+  const rows = useMemo(
+    () => (q.data
+      ? q.data
+        .filter((r) => ((r.sub_category || '').trim() || '기타') === sub)
+        .map((r) => { const k = toKst(r.date); return { y: k.getUTCFullYear(), m: k.getUTCMonth() + 1, amount: Number(r.amount) || 0 }; })
+      : null),
+    [q.data, sub]
+  );
+  // 이 항목의 첫 기록이 있는 해 (없으면 보고 있는 해)
+  const firstYear = useMemo(() => (rows && rows.length ? Math.min(...rows.map((r) => r.y)) : year), [rows, year]);
+  const minYear = Math.min(firstYear, year);
+  const maxYear = Math.max(thisYear, year);
   const data = useMemo(() => {
-    if (!q.data) return null;
-    const rows = q.data
-      .filter((r) => ((r.sub_category || '').trim() || '기타') === sub)
-      .map((r) => { const k = toKst(r.date); return { y: k.getUTCFullYear(), m: k.getUTCMonth() + 1, amount: Number(r.amount) || 0 }; });
+    if (!rows) return null;
     if (view === 'month') {
       return Array.from({ length: 12 }, (_, i) => {
         let value = 0;
-        for (const r of rows) if (r.y === year && r.m === i + 1) value += r.amount;
-        return { label: `${i + 1}`, value, selected: mode === 'month' && i + 1 === month };
+        for (const r of rows) if (r.y === chartYear && r.m === i + 1) value += r.amount;
+        return { label: `${i + 1}`, value, year: chartYear, selected: mode === 'month' && chartYear === year && i + 1 === month };
       });
     }
-    const thisYear = toKst(new Date().toISOString()).getUTCFullYear();
-    const first = rows.length ? Math.min(...rows.map((r) => r.y)) : year;
-    const from = Math.max(Math.min(first, year), thisYear - 9); // 최대 10년
-    return Array.from({ length: Math.max(thisYear, year) - from + 1 }, (_, i) => {
+    const from = Math.max(minYear, maxYear - 9); // 최대 10년
+    return Array.from({ length: maxYear - from + 1 }, (_, i) => {
       const y = from + i;
       let value = 0;
       for (const r of rows) if (r.y === y) value += r.amount;
-      return { label: `${y}`, value, selected: y === year };
+      return { label: `${y}`, value, year: y, selected: y === chartYear };
     });
-  }, [q.data, sub, view, year, month, mode]);
+  }, [rows, view, chartYear, year, month, mode, minYear, maxYear]);
+  const yearTotal = useMemo(() => {
+    if (!rows) return null;
+    let t = 0;
+    for (const r of rows) if (r.y === chartYear) t += r.amount;
+    return t;
+  }, [rows, chartYear]);
 
   return (
     <div className="mb-1.5 mt-0.5 rounded-lg bg-[rgb(254,252,247)] px-2 pt-2 dark:bg-gray-900/60">
       <div className="flex items-center justify-between">
-        <span className="text-[11.5px] text-gray-500 dark:text-gray-400">{view === 'month' ? `${year}년 월별` : '연도별'}</span>
+        {view === 'month' ? (
+          <span className="flex items-center text-[11.5px] text-gray-600 dark:text-gray-300">
+            <button
+              type="button"
+              onClick={() => setChartYear((y) => Math.max(minYear, y - 1))}
+              disabled={chartYear <= minYear}
+              className="flex h-6 w-6 items-center justify-center rounded disabled:opacity-30"
+              aria-label="이전 해"
+            >
+              <IconChevronLeft size={14} />
+            </button>
+            <span className="min-w-[44px] text-center font-medium tabular-nums">{chartYear}년</span>
+            <button
+              type="button"
+              onClick={() => setChartYear((y) => Math.min(maxYear, y + 1))}
+              disabled={chartYear >= maxYear}
+              className="flex h-6 w-6 items-center justify-center rounded disabled:opacity-30"
+              aria-label="다음 해"
+            >
+              <IconChevronRight size={14} />
+            </button>
+            {yearTotal !== null && <span className="ml-1 tabular-nums text-gray-400">합계 {won(yearTotal)}원</span>}
+          </span>
+        ) : (
+          <span className="text-[11.5px] text-gray-500 dark:text-gray-400">연도별 · 막대를 누르면 그 해의 월별</span>
+        )}
         <span className="inline-flex rounded-md bg-gray-100 p-0.5 text-[11px] dark:bg-gray-800" role="radiogroup" aria-label="그래프 단위">
           {(['month', 'year'] as const).map((v) => (
             <button
@@ -303,7 +345,18 @@ function SubTrend({
             <BarChart data={data} margin={{ top: 16, right: 2, bottom: 0, left: 2 }} barCategoryGap="24%">
               <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
               <YAxis hide />
-              <Bar dataKey="value" radius={[3, 3, 0, 0]} isAnimationActive={false} minPointSize={0}>
+              <Bar
+                dataKey="value"
+                radius={[3, 3, 0, 0]}
+                isAnimationActive={false}
+                minPointSize={0}
+                style={view === 'year' ? { cursor: 'pointer' } : undefined}
+                onClick={(_d: unknown, i: number) => {
+                  if (view !== 'year') return;
+                  setChartYear(data[i].year);
+                  setView('month');
+                }}
+              >
                 {data.map((d) => <Cell key={d.label} fill={color} fillOpacity={d.selected ? 1 : 0.5} />)}
                 <LabelList
                   dataKey="value"
