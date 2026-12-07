@@ -16,6 +16,7 @@ export const financeKeys = {
   statsYear: (userId: string, year: number) => [...FINANCE_KEY, 'stats-year', userId, year] as const,
   assets: (userId: string) => [...FINANCE_KEY, 'assets', userId] as const,
   balanceRows: (userId: string) => [...FINANCE_KEY, 'balance-rows', userId] as const,
+  categoryHistory: (userId: string, type: string, category: string) => [...FINANCE_KEY, 'category-history', userId, type, category] as const,
 };
 
 /** 거래·자산이 바뀐 뒤 Asset 메뉴 캐시 전부 무효화 (열린 화면은 바로 다시 받음) */
@@ -161,6 +162,39 @@ export async function fetchBalanceRows(userId: string): Promise<BalanceRow[]> {
       .range(off, off + PAGE - 1);
     if (error) throw error;
     all.push(...((data ?? []) as BalanceRow[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
+}
+
+export interface CategoryHistoryRow {
+  date: string;
+  amount: number;
+  sub_category: string | null;
+}
+
+/** 통계 — 한 분류의 전체 기간 거래 (세부 분류별 월별·연도별 그래프용). category 가 null 이면 분류 없는 거래 */
+export async function fetchCategoryHistory(
+  userId: string,
+  type: '수입' | '지출',
+  category: string | null
+): Promise<CategoryHistoryRow[]> {
+  const supabase = client();
+  const all: CategoryHistoryRow[] = [];
+  const PAGE = 1000;
+  for (let off = 0; ; off += PAGE) {
+    let q = supabase
+      .from('transactions')
+      .select('date, amount, sub_category')
+      .eq('user_id', userId)
+      .eq('transaction_type', type);
+    q = category === null ? q.is('category', null) : q.eq('category', category);
+    const { data, error } = await q
+      .order('date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(off, off + PAGE - 1);
+    if (error) throw error;
+    all.push(...((data ?? []) as CategoryHistoryRow[]));
     if (!data || data.length < PAGE) break;
   }
   return all;
