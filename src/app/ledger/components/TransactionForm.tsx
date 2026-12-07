@@ -102,6 +102,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [picker, setPickerState] = useState<PickerKind | null>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const memoRef = useRef<HTMLTextAreaElement>(null);
   // 선택판은 시트 맨 위에 덮어 보이게 — 열 때 시트 스크롤을 맨 위로
   const setPicker = (k: PickerKind | null) => {
     if (k) sheetRef.current?.scrollTo({ top: 0 });
@@ -266,6 +267,14 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
       return next;
     });
   }, [isOpen, editing, assetOptions, categoryOptions]);
+
+  // 메모 칸 높이를 내용에 맞춤 (열 때, 내용이 바뀔 때, 선택판을 닫아 다시 보일 때)
+  useEffect(() => {
+    const el = memoRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [formData.memo, isOpen, picker]);
 
   const handleTypeChange = (type: '수입' | '지출' | '자산이체') => {
     const isTransfer = type === '자산이체';
@@ -462,12 +471,21 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
               메모 (선택)
             </label>
-            <input
-              type="text"
+            {/* 긴 메모도 잘리지 않게 내용에 맞춰 여러 줄로 늘어남. 줄바꿈은 넣지 않음(목록에서는 한 줄로 보이므로) */}
+            <textarea
+              ref={memoRef}
+              rows={1}
               value={formData.memo || ''}
-              onChange={(e) => setFormData({ ...formData, memo: e.target.value })}
+              onChange={(e) => setFormData({ ...formData, memo: e.target.value.replace(/\s*\n+\s*/g, ' ') })}
+              onKeyDown={(e) => {
+                // 엔터는 예전 한 줄 입력칸처럼 저장 (한글 조합 중에는 무시)
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               placeholder="메모를 입력하세요"
-              className="w-full px-3 py-2.5 text-base bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
+              className="block w-full resize-none overflow-hidden break-words px-3 py-2.5 text-base leading-snug bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
