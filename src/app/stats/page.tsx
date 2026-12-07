@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
-import { Bar, BarChart, Cell, LabelList, Line, LineChart, Pie, PieChart, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
+import { Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
@@ -159,6 +159,17 @@ function shortWon(v: number): string {
   return Math.round(v).toLocaleString('ko-KR');
 }
 
+/**
+ * 월별 추이 그래프의 네 계열 — 크림색 바탕에 맞춘 차분한 색
+ * 막대는 흐린 청회색·테라코타, 선은 먹색(자산, 글자색을 따라 다크 모드에서는 밝게)·황동색(부채, 점선)
+ */
+const SERIES: { key: 'income' | 'expense' | 'asset' | 'debt'; label: string; color: string; line: boolean; dash?: string }[] = [
+  { key: 'income', label: '수입', color: '#8fa6bd', line: false },
+  { key: 'expense', label: '지출', color: '#d9a08f', line: false },
+  { key: 'asset', label: '자산', color: 'currentColor', line: true },
+  { key: 'debt', label: '부채', color: '#b08d57', line: true, dash: '4 3' },
+];
+
 const RAD = Math.PI / 180;
 const OUTER_R = 88;
 const LABEL_MIN_PCT = 0.025; // 2.5% 미만 조각은 라벨 생략
@@ -293,30 +304,54 @@ export default function StatsPage() {
   );
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
-  // ── 월별 추이 (보고 있는 해의 1~12월) ──
+  // ── 월별 추이 (보고 있는 해의 1~12월) — 수입·지출·자산·부채를 한 그래프에 ──
   // 수입·지출: 그 달의 합계 / 자산·부채: 그 달 말까지 누적된 잔액. 아직 시작하지 않은 달은 비움
   const series = useMemo(() => {
     const nowMs = Date.now();
     return Array.from({ length: 12 }, (_, i) => {
       const m = i + 1;
       const started = new Date(kstMonthStartIso(year, m)).getTime() <= nowMs;
-      let value: number | null = null;
-      if (started) {
-        if (isBalance) {
-          if (balRows) {
-            const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
-            value = kind === 'asset' ? sumPositive(bal) : sumNegative(bal);
-          }
-        } else if (yearTx) {
-          value = 0;
-          for (const t of yearTx) if (t.month === m && t.kind === kind) value += t.amount;
+      let income: number | null = null, expense: number | null = null, asset: number | null = null, debt: number | null = null;
+      if (started && yearTx) {
+        income = 0; expense = 0;
+        for (const t of yearTx) {
+          if (t.month !== m) continue;
+          if (t.kind === 'income') income += t.amount; else expense += t.amount;
         }
       }
-      return { m, label: `${m}`, value };
+      if (started && balRows) {
+        const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
+        asset = sumPositive(bal);
+        debt = sumNegative(bal);
+      }
+      return { m, label: `${m}`, income, expense, asset, debt };
     });
-  }, [year, isBalance, balRows, yearTx, kind]);
-  const hasSeries = series.some((p) => p.value !== null && p.value !== 0);
-  const viewLabel = VIEWS.find((v) => v.key === kind)?.label ?? '';
+  }, [year, balRows, yearTx]);
+  const hasSeries = series.some((p) => p.income || p.expense || p.asset || p.debt);
+  // 한두 달만 유난히 큰 수입·지출(목돈)이 있으면 나머지 달이 바닥에 붙어 안 보임
+  // → 보통 달(중앙값의 3배 이하) 기준으로 눈금 상한을 잡고, 넘는 막대는 물결 표시로 잘라 실제 금액을 위에 적음
+  const flowCap = useMemo(() => {
+    const vals = series.flatMap((p) => [p.income, p.expense]).filter((v): v is number => !!v && v > 0).sort((a, b) => a - b);
+    if (vals.length < 3) return null;
+    const median = vals[Math.floor((vals.length - 1) / 2)];
+    const limit = median * 3;
+    if (vals[vals.length - 1] <= limit) return null;
+    const normalMax = Math.max(...vals.filter((v) => v <= limit));
+    // 보통 달 최댓값보다 20% 이상 여유를 둔 딱 떨어지는 금액
+    const want = normalMax * 1.2;
+    const unit = 10 ** Math.floor(Math.log10(want));
+    const nice = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * unit >= want) ?? 10;
+    return nice * unit;
+  }, [series]);
+  const plotSeries = useMemo(
+    () => series.map((p) => ({
+      ...p,
+      incomePlot: p.income !== null && flowCap ? Math.min(p.income, flowCap) : p.income,
+      expensePlot: p.expense !== null && flowCap ? Math.min(p.expense, flowCap) : p.expense,
+    })),
+    [series, flowCap]
+  );
+  const pickMonth = (m: number) => { setMode('month'); setMonth(m); };
 
   const kindTotal =
     kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
@@ -420,83 +455,131 @@ export default function StatsPage() {
         <main className={APP_HORIZONTAL_CONTAINER}>
           {shownError && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{shownError}</div>}
 
-          {/* 월별 추이 */}
-          {!loading && hasSeries && (
-            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 ${viewLabel}`}>
-              <div className="flex items-baseline justify-between text-[12.5px] text-gray-500 dark:text-gray-400">
-                <span className="font-medium text-gray-800 dark:text-gray-100">{year}년 월별 {viewLabel}</span>
-                <span>{isBalance ? '매달 말까지 누적된 잔액' : '그 달의 합계'}</span>
+          {/* 월별 추이 — 막대: 수입·지출(왼쪽 눈금) / 선: 자산·부채(오른쪽 눈금) */}
+          {hasSeries && (
+            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 수입·지출·자산·부채`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-gray-500 dark:text-gray-400">
+                <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{year}년 월별 추이</span>
+                <span className="flex items-center gap-2.5">
+                  {SERIES.map((sr) => (
+                    <span key={sr.key} className="inline-flex items-center gap-1">
+                      {sr.line
+                        ? (
+                          <svg aria-hidden="true" width="16" height="6" className="text-gray-800 dark:text-gray-100">
+                            <line x1="1" y1="3" x2="15" y2="3" stroke={sr.color} strokeWidth="1.8" strokeLinecap="round" strokeDasharray={sr.dash} />
+                          </svg>
+                        )
+                        : <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: sr.color }} />}
+                      {sr.label}
+                    </span>
+                  ))}
+                </span>
               </div>
-              <div className="h-[150px] [&_*:focus]:outline-none">
+              <div className="mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
                 <ResponsiveContainer width="100%" height="100%">
-                  {isBalance ? (
-                    <LineChart data={series} margin={{ top: 22, right: 16, bottom: 0, left: 16 }}>
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
-                      <YAxis hide domain={['auto', 'auto']} padding={{ top: 4, bottom: 10 }} />
+                  <ComposedChart data={plotSeries} margin={{ top: 16, right: 0, bottom: 0, left: 0 }} barCategoryGap="18%" barGap={2}>
+                    <CartesianGrid yAxisId="flow" vertical={false} stroke="currentColor" strokeOpacity={0.07} />
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} padding={{ left: 6, right: 6 }} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+                    <YAxis
+                      yAxisId="flow"
+                      width={38}
+                      domain={flowCap ? [0, flowCap] : [0, 'auto']}
+                      ticks={flowCap ? [0, flowCap / 2, flowCap] : undefined}
+                      tickLine={false}
+                      axisLine={false}
+                      tickCount={4}
+                      tick={{ fontSize: 9, fill: '#9ca3af' }}
+                      tickFormatter={(v: number) => shortWon(v).replace(/(\.\d*?)0+억$/, '$1억').replace(/\.억$/, '억')}
+                    />
+                    <YAxis
+                      yAxisId="stock"
+                      orientation="right"
+                      width={40}
+                      tickLine={false}
+                      axisLine={false}
+                      tickCount={4}
+                      domain={['auto', 'auto']}
+                      tick={{ fontSize: 9, fill: '#9ca3af' }}
+                      tickFormatter={(v: number) => shortWon(v).replace(/(\.\d*?)0+억$/, '$1억').replace(/\.억$/, '억')}
+                    />
+                    {mode === 'month' && (
+                      <ReferenceArea yAxisId="flow" x1={`${month}`} x2={`${month}`} fill="currentColor" fillOpacity={0.05} strokeOpacity={0} />
+                    )}
+                    {SERIES.filter((sr) => !sr.line).map((sr) => (
+                      <Bar
+                        key={sr.key}
+                        yAxisId="flow"
+                        dataKey={`${sr.key}Plot`}
+                        fill={sr.color}
+                        isAnimationActive={false}
+                        onClick={(_d: unknown, i: number) => pickMonth(i + 1)}
+                        style={{ cursor: 'pointer' }}
+                        shape={(b: { x?: number; y?: number; width?: number; height?: number; payload?: Record<string, number | string | null> }) => {
+                          const x = Number(b.x) || 0, y = Number(b.y) || 0, w = Number(b.width) || 0, h = Number(b.height) || 0;
+                          if (h <= 0 || w <= 0) return <g />;
+                          const actual = Number(b.payload?.[sr.key]) || 0;
+                          const cut = flowCap !== null && actual > flowCap;
+                          const r = Math.min(3, w / 2);
+                          // 잘린 자리: 위에서 9~16px 을 배경색으로 비우고 물결 두 줄 (막대보다 양쪽 4px 넓게)
+                          const x0 = x - 4, ww = w + 8;
+                          const wave = (yy: number) => `M${x0},${yy}q${ww / 4},-3.5 ${ww / 2},0t${ww / 2},0`;
+                          return (
+                            <g>
+                              <path d={`M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`} fill={sr.color} />
+                              {cut && (
+                                <>
+                                  <rect x={x - 1} y={y + 9} width={w + 2} height={7} className="fill-[rgb(254,252,247)] dark:fill-gray-900" />
+                                  <path d={wave(y + 9)} fill="none" stroke={sr.color} strokeWidth={1.4} strokeLinecap="round" />
+                                  <path d={wave(y + 16)} fill="none" stroke={sr.color} strokeWidth={1.4} strokeLinecap="round" />
+                                  <text x={x + w / 2} y={y - 4} textAnchor="middle" fontSize={9} fontWeight={600} className="fill-gray-600 dark:fill-gray-300">
+                                    {shortWon(actual)}
+                                  </text>
+                                </>
+                              )}
+                            </g>
+                          );
+                        }}
+                      />
+                    ))}
+                    {SERIES.filter((sr) => sr.line).map((sr) => (
                       <Line
-                        dataKey="value"
+                        key={sr.key}
+                        yAxisId="stock"
+                        dataKey={sr.key}
                         type="monotone"
-                        stroke={kind === 'asset' ? '#2563eb' : '#ef4444'}
-                        strokeWidth={2}
+                        stroke={sr.color}
+                        strokeWidth={1.6}
+                        strokeDasharray={sr.dash}
+                        strokeLinecap="round"
                         isAnimationActive={false}
                         activeDot={false}
                         dot={(d: { cx?: number; cy?: number; index?: number; value?: number | null }) => {
                           if (d.value === null || d.value === undefined || d.cx === undefined || d.cy === undefined) return <g key={d.index} />;
                           const sel = mode === 'month' && d.index === month - 1;
+                          // 고른 달만 속이 빈 점으로 표시. 나머지는 누를 자리만 두고 안 보이게
                           return (
                             <circle
                               key={d.index}
                               cx={d.cx}
                               cy={d.cy}
-                              r={sel ? 4.5 : 2.5}
-                              fill={kind === 'asset' ? '#2563eb' : '#ef4444'}
-                              stroke="rgb(254,252,247)"
-                              strokeWidth={sel ? 2 : 0}
+                              r={sel ? 3.5 : 7}
+                              stroke={sr.color}
+                              strokeWidth={sel ? 1.6 : 0}
+                              className={sel ? 'fill-[rgb(254,252,247)] dark:fill-gray-900' : 'fill-transparent'}
                               style={{ cursor: 'pointer' }}
-                              onClick={() => { setMode('month'); setMonth((d.index ?? 0) + 1); }}
+                              onClick={() => pickMonth((d.index ?? 0) + 1)}
                             />
                           );
                         }}
-                      >
-                        <LabelList
-                          dataKey="value"
-                          position="top"
-                          offset={7}
-                          fontSize={9}
-                          className="fill-gray-600 dark:fill-gray-300"
-                          formatter={(v: unknown) => (typeof v === 'number' ? shortWon(v) : '')}
-                        />
-                      </Line>
-                    </LineChart>
-                  ) : (
-                    <BarChart data={series} margin={{ top: 16, right: 2, bottom: 0, left: 2 }} barCategoryGap="18%">
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
-                      <YAxis hide />
-                      <Bar
-                        dataKey="value"
-                        radius={[3, 3, 0, 0]}
-                        isAnimationActive={false}
-                        onClick={(_d: unknown, i: number) => { setMode('month'); setMonth(i + 1); }}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        {series.map((p) => {
-                          const base = kind === 'income' ? '#3b82f6' : '#f8695c';
-                          const dim = mode === 'month' && p.m !== month;
-                          return <Cell key={p.m} fill={base} fillOpacity={dim ? 0.35 : 1} />;
-                        })}
-                        <LabelList
-                          dataKey="value"
-                          position="top"
-                          offset={4}
-                          fontSize={9}
-                          className="fill-gray-600 dark:fill-gray-300"
-                          formatter={(v: unknown) => (typeof v === 'number' && v > 0 ? shortWon(v) : '')}
-                        />
-                      </Bar>
-                    </BarChart>
-                  )}
+                      />
+                    ))}
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
+              <p className="pb-1 text-[11px] text-gray-400">
+                막대는 그 달의 수입·지출(왼쪽 눈금), 선은 그 달 말까지 누적된 자산·부채(오른쪽 눈금)예요. 달을 누르면 그 달로 이동해요.
+                {flowCap !== null && ' 물결(~) 표시가 있는 막대는 유난히 큰 달이라 잘라서 그렸고, 실제 금액은 막대 위에 적었어요.'}
+              </p>
             </section>
           )}
 
