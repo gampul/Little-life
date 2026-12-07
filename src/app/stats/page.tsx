@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
-import { Cell, Pie, PieChart, ResponsiveContainer, type PieLabelRenderProps } from 'recharts';
+import { Bar, BarChart, Cell, LabelList, Line, LineChart, Pie, PieChart, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
@@ -151,6 +151,14 @@ function groupBalances(
 const sumPositive = (bal: Map<string, number>) => { let t = 0; for (const v of bal.values()) if (v > 0) t += v; return t; };
 const sumNegative = (bal: Map<string, number>) => { let t = 0; for (const v of bal.values()) if (v < 0) t -= v; return t; };
 
+/** 그래프 위 숫자용 짧은 금액 — 1.25억 / 12.5억 / 345만 / 9,600 */
+function shortWon(v: number): string {
+  const a = Math.abs(v);
+  if (a >= 1e8) return `${(v / 1e8).toFixed(a >= 1e10 ? 0 : a >= 1e9 ? 1 : 2)}억`;
+  if (a >= 1e4) return `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+  return Math.round(v).toLocaleString('ko-KR');
+}
+
 const RAD = Math.PI / 180;
 const OUTER_R = 88;
 const LABEL_MIN_PCT = 0.025; // 2.5% 미만 조각은 라벨 생략
@@ -285,6 +293,31 @@ export default function StatsPage() {
   );
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
+  // ── 월별 추이 (보고 있는 해의 1~12월) ──
+  // 수입·지출: 그 달의 합계 / 자산·부채: 그 달 말까지 누적된 잔액. 아직 시작하지 않은 달은 비움
+  const series = useMemo(() => {
+    const nowMs = Date.now();
+    return Array.from({ length: 12 }, (_, i) => {
+      const m = i + 1;
+      const started = new Date(kstMonthStartIso(year, m)).getTime() <= nowMs;
+      let value: number | null = null;
+      if (started) {
+        if (isBalance) {
+          if (balRows) {
+            const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
+            value = kind === 'asset' ? sumPositive(bal) : sumNegative(bal);
+          }
+        } else if (yearTx) {
+          value = 0;
+          for (const t of yearTx) if (t.month === m && t.kind === kind) value += t.amount;
+        }
+      }
+      return { m, label: `${m}`, value };
+    });
+  }, [year, isBalance, balRows, yearTx, kind]);
+  const hasSeries = series.some((p) => p.value !== null && p.value !== 0);
+  const viewLabel = VIEWS.find((v) => v.key === kind)?.label ?? '';
+
   const kindTotal =
     kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
   const pieData = useMemo(
@@ -386,6 +419,86 @@ export default function StatsPage() {
 
         <main className={APP_HORIZONTAL_CONTAINER}>
           {shownError && <div className="mt-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-600">{shownError}</div>}
+
+          {/* 월별 추이 */}
+          {!loading && hasSeries && (
+            <section className="border-b border-gray-200 pt-3 pb-1 dark:border-gray-700" aria-label={`${year}년 월별 ${viewLabel}`}>
+              <div className="flex items-baseline justify-between text-[12.5px] text-gray-500 dark:text-gray-400">
+                <span className="font-medium text-gray-800 dark:text-gray-100">{year}년 월별 {viewLabel}</span>
+                <span>{isBalance ? '매달 말까지 누적된 잔액' : '그 달의 합계'}</span>
+              </div>
+              <div className="h-[150px] [&_*:focus]:outline-none">
+                <ResponsiveContainer width="100%" height="100%">
+                  {isBalance ? (
+                    <LineChart data={series} margin={{ top: 22, right: 16, bottom: 0, left: 16 }}>
+                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+                      <YAxis hide domain={['auto', 'auto']} padding={{ top: 4, bottom: 10 }} />
+                      <Line
+                        dataKey="value"
+                        type="monotone"
+                        stroke={kind === 'asset' ? '#2563eb' : '#ef4444'}
+                        strokeWidth={2}
+                        isAnimationActive={false}
+                        activeDot={false}
+                        dot={(d: { cx?: number; cy?: number; index?: number; value?: number | null }) => {
+                          if (d.value === null || d.value === undefined || d.cx === undefined || d.cy === undefined) return <g key={d.index} />;
+                          const sel = mode === 'month' && d.index === month - 1;
+                          return (
+                            <circle
+                              key={d.index}
+                              cx={d.cx}
+                              cy={d.cy}
+                              r={sel ? 4.5 : 2.5}
+                              fill={kind === 'asset' ? '#2563eb' : '#ef4444'}
+                              stroke="rgb(254,252,247)"
+                              strokeWidth={sel ? 2 : 0}
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => { setMode('month'); setMonth((d.index ?? 0) + 1); }}
+                            />
+                          );
+                        }}
+                      >
+                        <LabelList
+                          dataKey="value"
+                          position="top"
+                          offset={7}
+                          fontSize={9}
+                          className="fill-gray-600 dark:fill-gray-300"
+                          formatter={(v: unknown) => (typeof v === 'number' ? shortWon(v) : '')}
+                        />
+                      </Line>
+                    </LineChart>
+                  ) : (
+                    <BarChart data={series} margin={{ top: 16, right: 2, bottom: 0, left: 2 }} barCategoryGap="18%">
+                      <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+                      <YAxis hide />
+                      <Bar
+                        dataKey="value"
+                        radius={[3, 3, 0, 0]}
+                        isAnimationActive={false}
+                        onClick={(_d: unknown, i: number) => { setMode('month'); setMonth(i + 1); }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        {series.map((p) => {
+                          const base = kind === 'income' ? '#3b82f6' : '#f8695c';
+                          const dim = mode === 'month' && p.m !== month;
+                          return <Cell key={p.m} fill={base} fillOpacity={dim ? 0.35 : 1} />;
+                        })}
+                        <LabelList
+                          dataKey="value"
+                          position="top"
+                          offset={4}
+                          fontSize={9}
+                          className="fill-gray-600 dark:fill-gray-300"
+                          formatter={(v: unknown) => (typeof v === 'number' && v > 0 ? shortWon(v) : '')}
+                        />
+                      </Bar>
+                    </BarChart>
+                  )}
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
 
           {loading ? (
             <div className="py-6">
