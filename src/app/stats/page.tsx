@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { fetchAssets, fetchBalanceRows, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
-import { Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
+import { fetchAssets, fetchBalanceRows, fetchCategoryHistory, fetchStatsYear, financeKeys, type BalanceRow } from '../../lib/financeQueries';
+import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
@@ -234,6 +234,145 @@ function layoutLabels(items: { name: string; value: number }[], total: number, h
     }
   }
   return out;
+}
+
+/**
+ * 세부 분류 하나의 추이 — 월별(보고 있는 해의 1~12월) / 연도별(첫 기록이 있는 해 ~ 올해)
+ * 그 분류의 전체 기간 거래를 한 번 받아 두고(분류 단위 캐시) 화면에서 나눠 셈
+ */
+function SubTrend({
+  userId, kind, category, sub, year, month, mode, color,
+}: {
+  userId: string; kind: Kind; category: string; sub: string; year: number; month: number; mode: Mode; color: string;
+}) {
+  const type = kind === 'income' ? '수입' : '지출';
+  const [view, setView] = useState<'month' | 'year'>(mode === 'year' ? 'year' : 'month');
+  // 그래프에서 보는 해 — 처음에는 화면의 해, 화살표로 과거 해를 따로 넘겨 볼 수 있음
+  const [chartYear, setChartYear] = useState(year);
+  useEffect(() => { setChartYear(year); }, [year]);
+  const thisYear = toKst(new Date().toISOString()).getUTCFullYear();
+  const q = useQuery({
+    queryKey: financeKeys.categoryHistory(userId, type, category),
+    queryFn: () => fetchCategoryHistory(userId, type, category === '미분류' ? null : category),
+  });
+  const rows = useMemo(
+    () => (q.data
+      ? q.data
+        .filter((r) => ((r.sub_category || '').trim() || '기타') === sub)
+        .map((r) => { const k = toKst(r.date); return { y: k.getUTCFullYear(), m: k.getUTCMonth() + 1, amount: Number(r.amount) || 0 }; })
+      : null),
+    [q.data, sub]
+  );
+  // 이 항목의 첫 기록이 있는 해 (없으면 보고 있는 해)
+  const firstYear = useMemo(() => (rows && rows.length ? Math.min(...rows.map((r) => r.y)) : year), [rows, year]);
+  const minYear = Math.min(firstYear, year);
+  const maxYear = Math.max(thisYear, year);
+  const data = useMemo(() => {
+    if (!rows) return null;
+    if (view === 'month') {
+      return Array.from({ length: 12 }, (_, i) => {
+        let value = 0;
+        for (const r of rows) if (r.y === chartYear && r.m === i + 1) value += r.amount;
+        return { label: `${i + 1}`, value, year: chartYear, selected: mode === 'month' && chartYear === year && i + 1 === month };
+      });
+    }
+    const from = Math.max(minYear, maxYear - 9); // 최대 10년
+    return Array.from({ length: maxYear - from + 1 }, (_, i) => {
+      const y = from + i;
+      let value = 0;
+      for (const r of rows) if (r.y === y) value += r.amount;
+      return { label: `${y}`, value, year: y, selected: y === chartYear };
+    });
+  }, [rows, view, chartYear, year, month, mode, minYear, maxYear]);
+  const yearTotal = useMemo(() => {
+    if (!rows) return null;
+    let t = 0;
+    for (const r of rows) if (r.y === chartYear) t += r.amount;
+    return t;
+  }, [rows, chartYear]);
+
+  return (
+    <div className="mb-1.5 mt-0.5 rounded-lg bg-[rgb(254,252,247)] px-2 pt-2 dark:bg-gray-900/60">
+      <div className="flex items-center justify-between">
+        {view === 'month' ? (
+          <span className="flex items-center text-[11.5px] text-gray-600 dark:text-gray-300">
+            <button
+              type="button"
+              onClick={() => setChartYear((y) => Math.max(minYear, y - 1))}
+              disabled={chartYear <= minYear}
+              className="flex h-6 w-6 items-center justify-center rounded disabled:opacity-30"
+              aria-label="이전 해"
+            >
+              <IconChevronLeft size={14} />
+            </button>
+            <span className="min-w-[44px] text-center font-medium tabular-nums">{chartYear}년</span>
+            <button
+              type="button"
+              onClick={() => setChartYear((y) => Math.min(maxYear, y + 1))}
+              disabled={chartYear >= maxYear}
+              className="flex h-6 w-6 items-center justify-center rounded disabled:opacity-30"
+              aria-label="다음 해"
+            >
+              <IconChevronRight size={14} />
+            </button>
+            {yearTotal !== null && <span className="ml-1 tabular-nums text-gray-400">합계 {won(yearTotal)}원</span>}
+          </span>
+        ) : (
+          <span className="text-[11.5px] text-gray-500 dark:text-gray-400">연도별 · 막대를 누르면 그 해의 월별</span>
+        )}
+        <span className="inline-flex rounded-md bg-gray-100 p-0.5 text-[11px] dark:bg-gray-800" role="radiogroup" aria-label="그래프 단위">
+          {(['month', 'year'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={view === v}
+              onClick={() => setView(v)}
+              className={`rounded px-2 py-0.5 ${view === v ? 'bg-white font-semibold text-gray-900 shadow-sm dark:bg-gray-700 dark:text-white' : 'text-gray-500 dark:text-gray-400'}`}
+            >
+              {v === 'month' ? '월간' : '연간'}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="h-[112px] [&_*:focus]:outline-none">
+        {q.error ? (
+          <div className="flex h-full items-center justify-center text-[11.5px] text-red-500">그래프를 불러오지 못했어요</div>
+        ) : !data ? (
+          <div className="flex h-full items-center justify-center text-[11.5px] text-gray-400">불러오는 중…</div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data} margin={{ top: 16, right: 2, bottom: 0, left: 2 }} barCategoryGap="24%">
+              <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 10, fill: '#9ca3af' }} />
+              <YAxis hide />
+              <Bar
+                dataKey="value"
+                radius={[3, 3, 0, 0]}
+                isAnimationActive={false}
+                minPointSize={0}
+                style={view === 'year' ? { cursor: 'pointer' } : undefined}
+                onClick={(_d: unknown, i: number) => {
+                  if (view !== 'year') return;
+                  setChartYear(data[i].year);
+                  setView('month');
+                }}
+              >
+                {data.map((d) => <Cell key={d.label} fill={color} fillOpacity={d.selected ? 1 : 0.5} />)}
+                <LabelList
+                  dataKey="value"
+                  position="top"
+                  offset={4}
+                  fontSize={9}
+                  className="fill-gray-600 dark:fill-gray-300"
+                  formatter={(v: unknown) => (typeof v === 'number' && v > 0 ? shortWon(v) : '')}
+                />
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function StatsPage() {
@@ -784,6 +923,18 @@ export default function StatsPage() {
                                   </span>
                                   <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(s.total)}원</span>
                                 </button>
+                                {subOpen && userId && (
+                                  <SubTrend
+                                    userId={userId}
+                                    kind={kind as Kind}
+                                    category={c.name}
+                                    sub={s.name}
+                                    year={year}
+                                    month={month}
+                                    mode={mode}
+                                    color={colorAt(i)}
+                                  />
+                                )}
                                 {subOpen && (
                                   <ul className="mb-1 border-l-2 border-gray-200 dark:border-gray-700 pl-2">
                                     {s.items.map((t, idx) => {
