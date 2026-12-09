@@ -6,7 +6,7 @@ import { useAuth } from '../components/AuthProvider';
 
 /**
  * N년 전 오늘 — 글쓰기 화면 본문 아래에, 작성일자와 같은 월·일에 쓴 지난 해의 글을 보여 준다.
- * 1년 전은 글이 없어도 항상 표시하고, 그 뒤로는 가장 오래된 글이 있는 해까지 한 해씩 내려간다.
+ * 1년 전은 글이 없어도 없다고 표시하고, 2년 전부터는 글이 있는 해만 보여 준다.
  */
 
 interface PastMemo {
@@ -96,11 +96,10 @@ export default function OnThisDay({ date, excludeId }: { date?: string; excludeI
 
       const out: YearGroup[] = [];
       for (let year = y - 1; year >= oldestYear; year--) {
-        out.push({
-          yearsAgo: y - year,
-          year,
-          memos: memos.filter((memo) => new Date(memo.created_at).getFullYear() === year),
-        });
+        const found = memos.filter((memo) => new Date(memo.created_at).getFullYear() === year);
+        // 1년 전은 글이 없어도 없다고 알려 주고, 2년 전부터는 글이 있는 해만 보여 준다
+        if (found.length === 0 && year !== y - 1) continue;
+        out.push({ yearsAgo: y - year, year, memos: found });
       }
       if (alive) setGroups(out);
     };
