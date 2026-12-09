@@ -48,6 +48,12 @@ interface CategoryRow {
   subcategory: string | null;
 }
 
+interface UsedRow {
+  category: string | null;
+  sub_category: string | null;
+  transaction_type: string;
+}
+
 /** 카드 결제 알림의 기본 결제수단 — 이 이름으로 시작하는 자산 (체크카드 출금 계좌) */
 const DEFAULT_ASSET_PREFIX = '우리은행';
 
@@ -105,6 +111,7 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
   const [category, setCategory] = useState<string>(item.category ?? '');
   const [subCategory, setSubCategory] = useState<string>(suggestedSub);
   const [categoryRows, setCategoryRows] = useState<CategoryRow[]>([]);
+  const [usedRows, setUsedRows] = useState<UsedRow[]>([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   // 사용자가 분류를 직접 고른 뒤에는 자동 추천으로 덮어쓰지 않는다
   const categoryTouchedRef = useRef(false);
@@ -133,7 +140,25 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
       const { data, error } = await supabase.rpc('get_active_categories', { p_user_id: authUser.id, p_type: null });
       if (!alive) return;
       const rows: CategoryRow[] = !error && data ? (data as CategoryRow[]) : [];
+      // 분류표(transaction_categories)가 비어 있어도 고를 수 있게, 가계부 입력 폼처럼
+      // 최근 1년 동안 실제로 쓴 분류·세부 분류를 함께 넣는다 (많이 쓴 순)
+      const since = new Date(Date.now() - 365 * 86400000).toISOString();
+      const used: UsedRow[] = [];
+      for (let off = 0; off < 5000; off += 1000) {
+        const { data: page, error: uErr } = await supabase
+          .from('transactions')
+          .select('category, sub_category, transaction_type')
+          .eq('user_id', authUser.id)
+          .gte('date', since)
+          .order('date', { ascending: false })
+          .range(off, off + 999);
+        if (uErr || !page) break;
+        used.push(...(page as UsedRow[]));
+        if (page.length < 1000) break;
+      }
+      if (!alive) return;
       setCategoryRows(rows);
+      setUsedRows(used);
       setCategoriesLoaded(true);
 
       // 배당 알림은 서버가 지난 기록으로 이미 분류를 골라 둠
@@ -161,18 +186,27 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
   // 유형에 맞는 분류 목록 (지금 고른 값이 목록에 없으면 맨 앞에 넣어 보이게)
   const categoryOptions = useMemo(() => {
     const dbType = type === 'income' ? 'income' : 'expense';
-    const mains = new Map<string, string[]>();
-    for (const r of categoryRows) {
-      if (r.type !== dbType) continue;
-      const main = (r.category ?? '').trim();
-      if (!main || main === '자산이체') continue;
-      const subs = mains.get(main) ?? [];
-      const sub = (r.subcategory ?? '').trim();
-      if (sub && !subs.includes(sub)) subs.push(sub);
-      mains.set(main, subs);
-    }
-    return [...mains.entries()].map(([name, subs]) => ({ name, subs }));
-  }, [categoryRows, type]);
+    const usedType = type === 'income' ? '수입' : '지출';
+    const mains = new Map<string, { used: number; subs: Map<string, number> }>();
+    const touch = (mainRaw: string | null, subRaw: string | null, used: number) => {
+      const main = (mainRaw ?? '').trim();
+      if (!main || main === '자산이체' || main === '잔액수정') return;
+      const e = mains.get(main) ?? { used: 0, subs: new Map<string, number>() };
+      e.used += used;
+      const sub = (subRaw ?? '').trim();
+      if (sub) e.subs.set(sub, (e.subs.get(sub) ?? 0) + used);
+      mains.set(main, e);
+    };
+    for (const r of categoryRows) if (r.type === dbType) touch(r.category, r.subcategory, 0);
+    for (const u of usedRows) if (u.transaction_type === usedType) touch(u.category, u.sub_category, 1);
+    return [...mains.entries()]
+      .map(([name, e]) => ({
+        name,
+        used: e.used,
+        subs: [...e.subs.entries()].sort((x, y) => y[1] - x[1]).map(([n]) => n),
+      }))
+      .sort((x, y) => y.used - x.used || x.name.localeCompare(y.name, 'ko'));
+  }, [categoryRows, usedRows, type]);
 
   const knownCategory = categoryOptions.some((c) => c.name === category);
   const subOptions = useMemo(() => {
