@@ -16,6 +16,7 @@ import { useMonthArt, type MonthArt } from '../../lib/monthArtStore';
 import { useAuth } from './AuthProvider';
 import { summarizeSubValues, type RoutineSubItem, type SubValues } from '../../lib/routineSubItems';
 import { ArtCollection, ChangeArtSheet, CompleteCelebration, FALLBACK_ART, type PoolPhoto } from './MonthArtParts';
+import { GoogleConnectLine, GoogleDayEvents, useGoogleCalendar } from './GoogleCalendar';
 
 interface CalendarRoutine {
   id: string;
@@ -129,6 +130,9 @@ export default function RoutineMonthCalendar({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [celebrate, setCelebrate] = useState<string | null>(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
+  // 구글 캘린더 일정 (연결했을 때만) — 그림 보기의 날짜 칸에 점으로, 고른 날 아래에 목록으로
+  const gcal = useGoogleCalendar(month);
+  const gcalOn = gcal.status === 'connected';
 
   // 날짜 → 완료한 루틴, 날짜·루틴 → 행
   const { doneByDate, rowByKey, firstMonth } = useMemo(() => {
@@ -435,13 +439,15 @@ export default function RoutineMonthCalendar({
                 const level = scoreLevel(score);
                 const isSel = selectedDay === date;
                 const doneCount = doneByDate.get(date)?.size ?? 0;
+                const eventCount = gcalOn ? gcal.byDate.get(date)?.length ?? 0 : 0;
                 return (
                   <button
                     key={date}
                     type="button"
-                    disabled={future}
+                    // 아직 안 온 날은 구글 캘린더를 연결했을 때만 고를 수 있다 (일정 보기·추가)
+                    disabled={future && !gcalOn}
                     onClick={() => setSelectedDay(isSel ? null : date)}
-                    aria-label={`${m}월 ${day}일 ${doneCount}/${total} 완료${level === 4 ? ' 만점' : ''}`}
+                    aria-label={`${m}월 ${day}일${future ? '' : ` ${doneCount}/${total} 완료${level === 4 ? ' 만점' : ''}`}${eventCount > 0 ? ` 일정 ${eventCount}개` : ''}`}
                     aria-pressed={isSel}
                     style={veilStyle(level, future)}
                     className={`relative aspect-square transition-[backdrop-filter,background-color] duration-500 ${
@@ -462,6 +468,14 @@ export default function RoutineMonthCalendar({
                     {level === 4 && (
                       <span aria-hidden="true" className="absolute right-0.5 bottom-0 text-[11px] animate-[artSparkle_2.2s_ease-in-out_infinite]">
                         ✨
+                      </span>
+                    )}
+                    {eventCount > 0 && (
+                      <span aria-hidden="true" className="absolute left-1 bottom-1 flex items-center gap-0.5">
+                        <span className="h-1.5 w-1.5 rounded-full bg-blue-500 ring-1 ring-white" />
+                        {eventCount > 1 && (
+                          <span className="rounded-sm bg-white/85 px-0.5 text-[9px] font-semibold leading-none tabular-nums text-blue-700">{eventCount}</span>
+                        )}
                       </span>
                     )}
                   </button>
@@ -531,9 +545,11 @@ export default function RoutineMonthCalendar({
             <div className="flex items-center justify-between mb-2">
               <span className="text-[13px] font-medium text-gray-700 dark:text-gray-200">
                 {Number(selectedDay.slice(5, 7))}월 {Number(selectedDay.slice(8))}일 ({WEEKDAYS[new Date(`${selectedDay}T00:00:00`).getDay()]})
-                <span className="ml-1.5 text-xs font-normal text-gray-400">
-                  {doneByDate.get(selectedDay)?.size ?? 0}/{total}
-                </span>
+                {selectedDay <= today && (
+                  <span className="ml-1.5 text-xs font-normal text-gray-400">
+                    {doneByDate.get(selectedDay)?.size ?? 0}/{total}
+                  </span>
+                )}
               </span>
               {onShowDayLog && hasDayLog?.(selectedDay) && (
                 <button
@@ -545,7 +561,7 @@ export default function RoutineMonthCalendar({
                 </button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5" aria-label="그날 루틴 (누르면 기록)">
+            <div className={selectedDay <= today ? 'flex flex-wrap items-center gap-x-2.5 gap-y-1.5' : 'hidden'} aria-label="그날 루틴 (누르면 기록)">
               {routines.map((r) => {
                 const done = isDone(selectedDay, r.id);
                 return (
@@ -564,7 +580,26 @@ export default function RoutineMonthCalendar({
                 );
               })}
             </div>
+            {gcalOn && (
+              <GoogleDayEvents
+                key={selectedDay}
+                date={selectedDay}
+                events={gcal.byDate.get(selectedDay) ?? []}
+                onChanged={gcal.reload}
+              />
+            )}
           </div>
+        )}
+
+        {/* 구글 캘린더 연결 / 안내 (그림 보기에서만) */}
+        {!selected && (
+          <GoogleConnectLine
+            status={gcal.status}
+            notice={gcal.notice}
+            partial={gcal.partial}
+            onClearNotice={gcal.clearNotice}
+            onDisconnect={gcal.disconnect}
+          />
         )}
       </div>
 
