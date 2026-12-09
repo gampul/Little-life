@@ -12,6 +12,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import { TextStyle, Color } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import Bookmark from './extensions/Bookmark';
+import OnThisDay from './OnThisDay';
 import { getSupabase } from '../../lib/supabase';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -565,6 +566,8 @@ export default function MemoEditor({
           <EditorContent editor={editor} />
         </div>
       </div>
+      {/* N년 전 오늘 쓴 글 — 작성일자 기준 */}
+      <OnThisDay date={createdDate} excludeId={contentKey && contentKey !== 'new' ? contentKey : null} />
       {/* 팔레트가 열리면 하단 바가 높아지므로 본문 끝이 가려지지 않게 여백 추가 */}
       {paletteOpen && <div className="h-20" aria-hidden />}
 
