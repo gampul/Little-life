@@ -565,9 +565,9 @@ export default function MemoEditor({
           <p className="px-5 pt-3 text-xs font-medium text-gray-500 dark:text-gray-400">본문</p>
           <EditorContent editor={editor} />
         </div>
+        {/* N년 전 오늘 쓴 글 — 작성일자 기준, 본문 바로 아래에 북마크 카드 모양으로 */}
+        <OnThisDay date={createdDate} excludeId={contentKey && contentKey !== 'new' ? contentKey : null} />
       </div>
-      {/* N년 전 오늘 쓴 글 — 작성일자 기준 */}
-      <OnThisDay date={createdDate} excludeId={contentKey && contentKey !== 'new' ? contentKey : null} />
       {/* 팔레트가 열리면 하단 바가 높아지므로 본문 끝이 가려지지 않게 여백 추가 */}
       {paletteOpen && <div className="h-20" aria-hidden />}
 

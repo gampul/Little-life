@@ -6,7 +6,7 @@ import { useAuth } from '../components/AuthProvider';
 
 /**
  * N년 전 오늘 — 글쓰기 화면 본문 아래에, 작성일자와 같은 월·일에 쓴 지난 해의 글을 보여 준다.
- * 1년 전은 글이 없어도 항상 표시하고, 그 뒤로는 가장 오래된 글이 있는 해까지 한 해씩 내려간다.
+ * 1년 전은 글이 없어도 없다고 표시하고, 2년 전부터는 글이 있는 해만 보여 준다.
  */
 
 interface PastMemo {
@@ -14,6 +14,7 @@ interface PastMemo {
   title: string | null;
   content: string | null;
   excerpt: string | null;
+  cover_image: string | null;
   created_at: string;
 }
 
@@ -85,7 +86,7 @@ export default function OnThisDay({ date, excludeId }: { date?: string; excludeI
       if (matchIds.length > 0) {
         const { data, error } = await supabase
           .from('memos')
-          .select('id, title, content, excerpt, created_at')
+          .select('id, title, content, excerpt, cover_image, created_at')
           .eq('user_id', user.id)
           .in('id', matchIds)
           .order('created_at', { ascending: false });
@@ -95,11 +96,10 @@ export default function OnThisDay({ date, excludeId }: { date?: string; excludeI
 
       const out: YearGroup[] = [];
       for (let year = y - 1; year >= oldestYear; year--) {
-        out.push({
-          yearsAgo: y - year,
-          year,
-          memos: memos.filter((memo) => new Date(memo.created_at).getFullYear() === year),
-        });
+        const found = memos.filter((memo) => new Date(memo.created_at).getFullYear() === year);
+        // 1년 전은 글이 없어도 없다고 알려 주고, 2년 전부터는 글이 있는 해만 보여 준다
+        if (found.length === 0 && year !== y - 1) continue;
+        out.push({ yearsAgo: y - year, year, memos: found });
       }
       if (alive) setGroups(out);
     };
@@ -117,57 +117,62 @@ export default function OnThisDay({ date, excludeId }: { date?: string; excludeI
   if (!valid) return null;
 
   return (
-    <section
-      aria-label="N년 전 오늘 쓴 글"
-      className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm mb-4 px-5 py-4"
-    >
-      <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400">
-        지난 해의 오늘 <span className="text-gray-400 dark:text-gray-500">· {m}월 {d}일</span>
-      </h3>
-
+    <section aria-label="N년 전 오늘 쓴 글" className="px-5 pb-5">
+      <div className="h-px bg-gray-100 dark:bg-gray-800 mb-3" />
       {failed ? (
-        <p className="mt-3 text-sm text-gray-400 dark:text-gray-500">지난 글을 불러오지 못했어요.</p>
+        <p className="text-xs text-gray-400 dark:text-gray-500">지난 해의 오늘 쓴 글을 불러오지 못했어요.</p>
       ) : groups === null ? (
-        <p className="mt-3 text-sm text-gray-400 dark:text-gray-500">불러오는 중…</p>
+        <p className="text-xs text-gray-400 dark:text-gray-500">지난 해의 오늘 쓴 글을 불러오는 중…</p>
       ) : (
-        <div className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
+        <div className="space-y-3">
           {groups.map((g) => (
-            <div key={g.year} className="py-3 last:pb-0">
-              <p className="text-sm font-semibold text-gray-900 dark:text-white">
+            <div key={g.year}>
+              <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
                 {g.yearsAgo}년 전 오늘
-                <span className="ml-1.5 text-xs font-normal text-gray-400 dark:text-gray-500">
+                <span className="ml-1.5 font-normal text-gray-400 dark:text-gray-500">
                   {g.year}년 {m}월 {d}일
                 </span>
               </p>
               {g.memos.length === 0 ? (
-                <p className="mt-1.5 text-sm text-gray-400 dark:text-gray-500">이날 쓴 글이 없어요.</p>
+                <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">이날 쓴 글이 없어요.</p>
               ) : (
-                <ul className="mt-2 space-y-2">
-                  {g.memos.map((memo) => {
-                    const text = previewText(memo);
-                    return (
-                      <li key={memo.id} className="rounded-xl bg-gray-50 dark:bg-gray-800/60 px-3.5 py-3">
-                        <p className="text-[0.9375rem] font-semibold leading-snug text-gray-900 dark:text-white break-words">
-                          {memo.title?.trim() || '제목 없음'}
-                        </p>
+                g.memos.map((memo) => {
+                  const text = previewText(memo);
+                  return (
+                    // 본문의 링크 북마크 카드와 같은 모양 (globals.css 의 .bookmark-card__*)
+                    <a
+                      key={memo.id}
+                      href={`/memo/${memo.id}`}
+                      target="_blank"
+                      rel="noopener"
+                      className="mt-2 flex items-stretch overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-[#273244] hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
+                      style={{ touchAction: 'manipulation' }}
+                    >
+                      <span className="bookmark-card__body">
+                        <span className="bookmark-card__title">{memo.title?.trim() || '제목 없음'}</span>
                         {text && (
-                          <p className="mt-1.5 text-sm leading-relaxed text-gray-600 dark:text-gray-300 whitespace-pre-line break-words line-clamp-5">
+                          <span className="bookmark-card__desc whitespace-pre-line break-words" style={{ WebkitLineClamp: 5 }}>
                             {text}
-                          </p>
+                          </span>
                         )}
-                        <a
-                          href={`/memo/${memo.id}`}
-                          target="_blank"
-                          rel="noopener"
-                          className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                          style={{ touchAction: 'manipulation' }}
-                        >
-                          글 보러 가기 →
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
+                        <span className="bookmark-card__url">
+                          {g.year}년 {m}월 {d}일 · 글 보러 가기
+                        </span>
+                      </span>
+                      {memo.cover_image && (
+                        <span className="bookmark-card__thumb">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={memo.cover_image}
+                            alt=""
+                            loading="lazy"
+                            className="absolute inset-0 h-full w-full object-cover"
+                          />
+                        </span>
+                      )}
+                    </a>
+                  );
+                })
               )}
             </div>
           ))}
