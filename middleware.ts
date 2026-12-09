@@ -33,7 +33,7 @@ export async function middleware(request: NextRequest) {
   const isClientRouterRequest = request.headers.has('next-url') || request.headers.has('rsc') || request.headers.has('next-router-prefetch');
   if (isClientRouterRequest) {
     const hasAuthCookie = request.cookies.getAll().some((c) => c.name.startsWith('sb-') && c.name.includes('auth-token'));
-    if (hasAuthCookie || pathname === '/login') return NextResponse.next();
+    if (hasAuthCookie || pathname === '/login' || pathname === '/privacy' || pathname === '/terms') return NextResponse.next();
   }
 
   // NOTE: we must attach cookie mutations to the response
@@ -58,7 +58,9 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isPublic = pathname === '/login';
+  // 로그인 없이 볼 수 있는 화면: 로그인, 개인정보처리방침·이용약관(구글 OAuth 동의 화면에 연결)
+  const isLogin = pathname === '/login';
+  const isPublic = isLogin || pathname === '/privacy' || pathname === '/terms';
 
   // Make daily the default home when logged in
   if (user && pathname === '/') {
@@ -72,7 +74,7 @@ export async function middleware(request: NextRequest) {
   }
 
   // Logged-in users should not stay on /login
-  if (user && isPublic) {
+  if (user && isLogin) {
     const url = request.nextUrl.clone();
     url.pathname = '/daily';
     url.search = '';

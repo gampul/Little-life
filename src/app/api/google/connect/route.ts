@@ -10,10 +10,10 @@ export async function GET(req: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return NextResponse.redirect(`${origin}/?gcal=login`);
+  if (!user) return NextResponse.redirect(`${origin}/daily?gcal=login`);
 
   const cfg = googleConfig();
-  if (!cfg) return NextResponse.redirect(`${origin}/?gcal=not_configured`);
+  if (!cfg) return NextResponse.redirect(`${origin}/daily?gcal=not_configured`);
 
   const state = randomBytes(24).toString('hex');
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');

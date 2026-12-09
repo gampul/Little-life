@@ -6,7 +6,7 @@ import { GOOGLE_STATE_COOKIE, exchangeCode } from '../../../../lib/googleCalenda
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
   const done = (result: string) => {
-    const res = NextResponse.redirect(`${origin}/?gcal=${result}`);
+    const res = NextResponse.redirect(`${origin}/daily?gcal=${result}`);
     res.cookies.set(GOOGLE_STATE_COOKIE, '', { path: '/api/google', maxAge: 0 });
     return res;
   };
