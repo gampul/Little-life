@@ -70,7 +70,7 @@ export default function AIPage() {
       setMessages([{
         id: 'welcome',
         role: 'assistant',
-        content: '안녕하세요! 👋 저는 Little Life AI 코치예요.\n\nDaily 루틴 체크, 체중, Diary 일기를 읽고 요약·분석·제안을 드릴 수 있어요. 정리된 리포트가 필요하면 위의 📊 리포트 탭을 눌러 보세요.\n\n예시 질문:\n• "이번 주 루틴 어땠어?"\n• "요즘 일기에서 내가 자주 말한 고민이 뭐야?"\n• "예전에 내가 이직에 대해 뭐라고 썼었지?" (전체 일기 의미 검색)\n• "오늘 뭐부터 하면 좋을까?"\n• "한 달 전보다 체중이 얼마나 변했어?"',
+        content: '안녕하세요! 👋 저는 Little Life AI 코치예요.\n\nDaily 루틴 체크, 체중, Diary 일기를 읽고 요약·분석·제안을 드릴 수 있어요. 정리된 리포트가 필요하면 위의 📊 리포트 탭을 눌러 보세요.',
         timestamp: new Date(),
       }]);
     }
@@ -206,15 +206,6 @@ export default function AIPage() {
     }
   };
 
-  // 빠른 질문 버튼
-  const quickQuestions = [
-    '이번 주 루틴 어땠어?',
-    '오늘 뭐부터 하면 좋을까?',
-    '요즘 일기에서 자주 나온 고민은?',
-    '예전에 내가 이직에 대해 뭐라고 썼었지?',
-    '한 달 전보다 체중이 어때?',
-  ];
-
   return (
     <>
     <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900 pb-20">
@@ -291,26 +282,6 @@ export default function AIPage() {
               
               <div ref={messagesEndRef} />
             </div>
-
-            {/* 빠른 질문 */}
-            {messages.length <= 1 && (
-              <div className="px-4 pb-2">
-                <div className="flex flex-wrap gap-2">
-                  {quickQuestions.map((q, i) => (
-                    <button
-                      key={i}
-                      onClick={() => {
-                        setInput(q);
-                        inputRef.current?.focus();
-                      }}
-                      className="text-xs px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-full hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* 입력 영역 */}
             <div className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
