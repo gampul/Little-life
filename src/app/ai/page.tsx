@@ -70,7 +70,7 @@ export default function AIPage() {
       setMessages([{
         id: 'welcome',
         role: 'assistant',
-        content: '안녕하세요! 👋 저는 Little Life AI 코치예요.\n\nDaily 루틴 체크, 체중, Diary 일기를 읽고 요약·분석·제안을 드릴 수 있어요. 정리된 리포트가 필요하면 위의 📊 리포트 탭을 눌러 보세요.',
+        content: '무엇을 도와드릴까요?',
         timestamp: new Date(),
       }]);
     }
