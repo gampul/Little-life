@@ -217,7 +217,7 @@ export default function AIPage() {
 
   return (
     <>
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-20">
+    <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900 pb-20">
 
       <div className={APP_HORIZONTAL_CONTAINER}>
         {/* 탭 네비게이션 */}

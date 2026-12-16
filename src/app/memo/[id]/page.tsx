@@ -86,7 +86,7 @@ export default async function MemoDetailPage({
 
   if (error || !memo) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+      <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900">
         <div className={`${APP_HORIZONTAL_CONTAINER} py-8`}>
           <div className="text-center py-20">
             <div className="text-4xl mb-4">📭</div>
@@ -107,7 +107,7 @@ export default async function MemoDetailPage({
   const htmlContent = isHtml ? injectLazyImgAttrs(memo.content) : memo.content;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-40">
+    <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900 pb-40">
 
       {/* 상단 네비게이션 — 인터랙션은 client 섬 */}
       <div className="sticky top-0 z-10 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm border-b border-gray-200 dark:border-gray-800">
