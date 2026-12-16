@@ -29,3 +29,49 @@ export const AUTO_GROUPS: { key: string; name: string; icon: string; debt: boole
   { key: 'auto-estate', name: '부동산', icon: '🏠', debt: false, test: (n) => /단지|아파트|운정|갈매|\d+동|\d+호/.test(n) },
 ];
 export const AUTO_ETC = { key: 'auto-etc', name: '기타', icon: '📦', debt: false };
+
+export interface ResolvedGroup {
+  /** 직접 만든 그룹이면 그 id, 자동 그룹이면 'auto-…' */
+  key: string;
+  name: string;
+  icon: string;
+  /** 화면 순서 (작을수록 위) */
+  order: number;
+  /** asset_categories 에 줄이 있으면 그 id */
+  categoryId: string | null;
+}
+
+/** 그룹 찾기 도구 — 자산 화면·통계·그룹 설정이 같은 규칙을 쓰도록 한곳에 둠 */
+export function makeGroupResolver(categories: AssetCategory[], mappings: AssetMapping[]) {
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const catByName = new Map(categories.map((c) => [c.name, c]));
+  const mapByName = new Map(mappings.map((m) => [m.asset_name, m.category_id]));
+  const iconByName = new Map(AUTO_GROUPS.map((r) => [r.name, r.icon]));
+  iconByName.set(AUTO_ETC.name, AUTO_ETC.icon);
+
+  const fromCategory = (c: AssetCategory): ResolvedGroup => ({
+    key: c.id, name: c.name, icon: iconByName.get(c.name) ?? '', order: c.sort_order, categoryId: c.id,
+  });
+
+  /** 이름만으로 정해지는 자동 그룹 (같은 이름의 그룹 줄이 있으면 그 줄의 순서를 따름) */
+  const autoOf = (assetName: string): ResolvedGroup => {
+    const idx = AUTO_GROUPS.findIndex((r) => r.test(assetName, { asset_name: assetName, balance: 0, is_debt: /대출/.test(assetName) }));
+    const r = idx >= 0 ? AUTO_GROUPS[idx] : AUTO_ETC;
+    const same = catByName.get(r.name);
+    if (same) return fromCategory(same);
+    // 순서를 정하지 않은 자동 그룹은 정한 그룹 뒤에 (카드·대출은 맨 뒤)
+    return { key: r.key, name: r.name, icon: r.icon, order: 1000 + (r.debt ? 100 : 0) + (idx >= 0 ? idx : 50), categoryId: null };
+  };
+
+  const groupOf = (assetName: string): ResolvedGroup => {
+    const cat = catById.get(mapByName.get(assetName) ?? '');
+    return cat ? fromCategory(cat) : autoOf(assetName);
+  };
+
+  return { groupOf, autoOf, fromCategory };
+}
+
+/** 신용카드 계좌 — 이름에 '카드' 가 들어간 계좌. 쓴 돈은 마이너스 잔액(갚을 돈)으로 쌓였다가 결제일에 한 번에 갚음 */
+export const isCardAccount = (assetName: string) => /카드/.test(assetName);
+/** 카드 결제일 (매월) */
+export const CARD_PAYMENT_DAY = 25;
