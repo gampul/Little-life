@@ -4,7 +4,7 @@ import { APP_HORIZONTAL_CONTAINER } from '../../components/container';
 export default function Loading() {
   const lineWidths = ['95%', '88%', '92%', '70%', '85%', '90%', '60%', '80%'];
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-24">
+    <div className="min-h-screen bg-[rgb(254,252,247)] dark:bg-gray-900 pb-24">
 
       <div className="sticky top-0 z-10 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm border-b border-gray-200 dark:border-gray-800">
         <div className={`${APP_HORIZONTAL_CONTAINER} py-3 flex items-center justify-between`}>
