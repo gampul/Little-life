@@ -11,7 +11,7 @@ import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { categoryIcon, kstMonthStartIso, kstYmd, toKst, won } from '../ledger/ledgerUtils';
 import { TransactionForm, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
 import { getSupabase } from '../../lib/supabase';
-import { AUTO_ETC, AUTO_GROUPS, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
+import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
 /** 보는 단위: 한 달 / 한 해 / 전체 누적(첫 기록 ~ 지금) */
 type Mode = 'month' | 'year' | 'all';
@@ -142,15 +142,13 @@ function groupBalances(
   categories: AssetCategory[],
   mappings: AssetMapping[]
 ): BalGroup[] {
-  const catById = new Map(categories.map((c) => [c.id, c]));
-  const mapByName = new Map(mappings.map((m) => [m.asset_name, m.category_id]));
+  const { groupOf } = makeGroupResolver(categories, mappings);
   const groups = new Map<string, BalGroup>();
   for (const [name, balance] of bal) {
     if (side === 'asset' ? balance <= 0 : balance >= 0) continue;
-    const cat = catById.get(mapByName.get(name) ?? '');
-    const auto = cat ? null : AUTO_GROUPS.find((r) => r.test(name, { asset_name: name, balance, is_debt: /대출/.test(name) })) ?? AUTO_ETC;
-    const key = cat ? cat.id : auto!.key;
-    const g = groups.get(key) ?? { name: cat ? cat.name : auto!.name, icon: cat ? '' : auto!.icon, total: 0, items: [] };
+    const r = groupOf(name);
+    const key = r.key;
+    const g = groups.get(key) ?? { name: r.name, icon: r.icon, total: 0, items: [] };
     const amount = Math.abs(balance);
     g.total += amount;
     g.items.push({ name, amount });

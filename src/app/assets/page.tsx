@@ -9,7 +9,8 @@ import { useAuth } from '../components/AuthProvider';
 import { getSupabase } from '../../lib/supabase';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { CategoryManager } from './components/CategoryManager';
-import { AUTO_ETC, AUTO_GROUPS, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
+import { CardPaymentSheet } from './components/CardPaymentSheet';
+import { CARD_PAYMENT_DAY, isCardAccount, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
 import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
 import { TransactionForm, kstDateString, type TransactionData } from '../ledger/components/TransactionForm';
 
@@ -20,7 +21,6 @@ interface Group {
   key: string;
   name: string;
   icon: string;
-  debt: boolean;
   order: number;
   items: AssetBalance[];
   total: number;
@@ -65,6 +65,8 @@ export default function AssetsPage() {
   const [showGroups, setShowGroups] = useState(false);
   // 펼친 계좌에서 바로 거래 등록 (값 = 미리 골라 둘 계좌 이름)
   const [addFor, setAddFor] = useState<string | null>(null);
+  // 카드 결제 창 (값 = 결제할 카드 계좌)
+  const [payCard, setPayCard] = useState<AssetBalance | null>(null);
 
   useEffect(() => {
     try { setHideZero(localStorage.getItem('little-life:assets-hide-zero') === '1'); } catch {}
@@ -88,34 +90,32 @@ export default function AssetsPage() {
     queryClient.invalidateQueries({ queryKey: financeKeys.assets(userId ?? '') });
   }, [queryClient, userId]);
 
-  // 자산 / 부채 / 합계 — 부채 그룹(대출·카드 등)은 부채로, 나머지 음수 잔액은 자산 안에서 빼기
+  // 그룹 — 직접 정한 순서대로 (순서를 정하지 않은 자동 그룹은 그 뒤). 자산·부채 구분 없이 한 목록
   const groups = useMemo(() => {
-    const catById = new Map(categories.map((c) => [c.id, c]));
-    const mapByName = new Map(mappings.map((m) => [m.asset_name, m.category_id]));
+    const { groupOf } = makeGroupResolver(categories, mappings);
     const map = new Map<string, Group>();
     for (const a of balances) {
       if (hideZero && a.balance === 0) continue;
-      const cat = catById.get(mapByName.get(a.asset_name) ?? '');
-      let g: Omit<Group, 'items' | 'total'>;
-      if (cat) {
-        g = { key: cat.id, name: cat.name, icon: '', debt: cat.type === 'debt', order: cat.sort_order };
-      } else {
-        const idx = AUTO_GROUPS.findIndex((r) => r.test(a.asset_name, a));
-        const r = idx >= 0 ? AUTO_GROUPS[idx] : AUTO_ETC;
-        // 설정한 그룹 뒤에 자동 그룹 (부채는 맨 뒤)
-        const order = 1000 + (r.debt ? 100 : 0) + (idx >= 0 ? idx : 50);
-        g = { key: r.key, name: r.name, icon: r.icon, debt: r.debt, order };
-      }
-      const cur = map.get(g.key) ?? { ...g, items: [], total: 0 };
+      const g = groupOf(a.asset_name);
+      const cur = map.get(g.key) ?? { key: g.key, name: g.name, icon: g.icon, order: g.order, items: [], total: 0 };
       cur.items.push(a);
       cur.total += a.balance;
       map.set(g.key, cur);
     }
     const list = [...map.values()];
     list.forEach((g) => g.items.sort((x, y) => Math.abs(y.balance) - Math.abs(x.balance)));
-    list.sort((x, y) => (x.debt === y.debt ? x.order - y.order : x.debt ? 1 : -1));
+    list.sort((x, y) => x.order - y.order || x.name.localeCompare(y.name, 'ko'));
     return list;
   }, [balances, categories, mappings, hideZero]);
+
+  // 신용카드 — 쓴 돈은 카드 계좌에 마이너스로 쌓이고(갚을 돈), 결제일에 통장에서 카드로 한 번에 이체
+  const cards = useMemo(() => balances.filter((a) => isCardAccount(a.asset_name) && a.balance < 0), [balances]);
+  const cardDue = useMemo(() => {
+    const [y, m, d] = kstDateString().split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const left = d <= CARD_PAYMENT_DAY ? CARD_PAYMENT_DAY - d : daysInMonth - d + CARD_PAYMENT_DAY;
+    return { left, month: d <= CARD_PAYMENT_DAY ? m : (m % 12) + 1 };
+  }, []);
 
   // 상단 자산 / 부채 / 합계 — 가계부 앱과 같은 기준: 계좌 단위로 잔액이 양수면 자산, 음수면 부채
   // (그룹과 무관. 마이너스가 된 입출금 통장도 부채로 잡힘)
@@ -272,8 +272,35 @@ export default function AssetsPage() {
           ) : groups.length === 0 ? (
             <div className="py-20 text-center text-sm text-gray-400">자산이 없어요</div>
           ) : (
-            groups.map((g) => {
-              const share = !g.debt && totals.assets > 0 ? Math.round((g.total / totals.assets) * 100) : null;
+            <>
+            {cards.length > 0 && (
+              <section className="mt-3 rounded-lg border border-gray-200 dark:border-gray-700" aria-label="카드 결제 예정">
+                <div className="flex items-center justify-between px-3 pt-2.5 text-[13px]">
+                  <span className="font-medium text-gray-700 dark:text-gray-200">💳 카드 결제 예정</span>
+                  <span className={cardDue.left === 0 ? 'font-semibold text-red-500 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}>
+                    {cardDue.left === 0 ? '오늘이 결제일이에요' : `${cardDue.month}월 ${CARD_PAYMENT_DAY}일 · ${cardDue.left}일 남음`}
+                  </span>
+                </div>
+                <ul className="px-3 pb-1.5 pt-1">
+                  {cards.map((c) => (
+                    <li key={c.asset_name} className="flex items-center gap-2 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[15px] text-gray-900 dark:text-gray-100">{c.asset_name}</span>
+                      <span className="shrink-0 text-[15px] tabular-nums text-red-500 dark:text-red-400">{won(-c.balance)}원</span>
+                      <button
+                        type="button"
+                        onClick={() => setPayCard(c)}
+                        className="h-8 shrink-0 rounded-lg bg-gray-900 px-3 text-[12px] font-semibold text-white dark:bg-gray-100 dark:text-gray-900"
+                        aria-label={`${c.asset_name} 결제`}
+                      >
+                        결제
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {groups.map((g) => {
+              const share = g.total > 0 && totals.assets > 0 ? Math.round((g.total / totals.assets) * 100) : null;
               return (
                 <section key={g.key} className="mt-3">
                   <div className="flex items-center justify-between bg-gray-100/80 dark:bg-gray-800/70 px-2 py-2.5 rounded-t-lg">
@@ -372,11 +399,12 @@ export default function AssetsPage() {
                   </ul>
                 </section>
               );
-            })
+            })}
+            </>
           )}
           {!isLoading && groups.some((g) => g.key.startsWith('auto-')) && (
             <p className="mt-3 text-[11px] text-gray-400">
-              그룹을 정하지 않은 계좌는 이름으로 자동 분류했어요. 오른쪽 위 설정 아이콘에서 그룹을 직접 만들 수 있어요.
+              그룹을 정하지 않은 계좌는 이름으로 자동 분류했어요. 오른쪽 위 설정 아이콘에서 그룹을 만들고 순서를 바꿀 수 있어요.
             </p>
           )}
         </main>
@@ -389,6 +417,16 @@ export default function AssetsPage() {
         onSubmit={handleAddSubmit}
         defaultAsset={addFor ?? undefined}
       />
+
+      {payCard && userId && (
+        <CardPaymentSheet
+          card={payCard}
+          balances={balances}
+          userId={userId}
+          onClose={() => setPayCard(null)}
+          onPaid={() => { setAssetTx({}); invalidateFinance(queryClient); }}
+        />
+      )}
 
       {userId && (
         <CategoryManager
