@@ -65,13 +65,27 @@ const TYPES: { key: TransactionType; label: string; active: string }[] = [
 
 const won = (n: number) => new Intl.NumberFormat('ko-KR').format(n);
 
+/** 서버(card-ingest)가 배당 알림에 넣어 주는 요약 메모: "세후 N원" */
+const AUTO_DIVIDEND_NOTE = /^세후 [\d,]+원$/;
+
+/** 문자 원문을 한 줄로 (가계부 메모는 줄바꿈 없이 저장) */
+function oneLine(text: string): string {
+  return text.replace(/\s*\n+\s*/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 /** 저장된 memo 에서 사용자가 덧붙인 메모만 꺼냄 (카드 수신 시 memo = 가맹점명으로 들어옴) */
 function splitNote(item: PendingTransaction): string {
   const memo = (item.memo ?? '').trim();
   const place = (item.item_name ?? '').trim();
-  if (!memo || memo === place) return '';
-  if (place && memo.startsWith(place + ' · ')) return memo.slice(place.length + 3);
-  return memo;
+  let note = memo;
+  if (!memo || memo === place) note = '';
+  else if (place && memo.startsWith(place + ' · ')) note = memo.slice(place.length + 3);
+  // 배당 알림: 요약("세후 N원") 대신 받은 문자 전체를 메모에 넣는다.
+  // 사용자가 임시저장으로 직접 고친 메모는 그대로 둔다
+  if (item.parsed_data?.kind === 'dividend' && item.raw_sms && (!note || AUTO_DIVIDEND_NOTE.test(note))) {
+    return oneLine(item.raw_sms);
+  }
+  return note;
 }
 
 /** 가계부에 들어갈 메모 = 사용처 · 메모 */
