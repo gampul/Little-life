@@ -58,14 +58,20 @@ interface CatStat {
 }
 
 /**
- * 원형 그래프 색 — 월별 추이 그래프와 같은 차분한 톤 (크림색 바탕 기준).
- * 큰 항목부터 테라코타 → 청회색 → 모래 → 세이지 → 모브 … 이웃한 조각끼리 색상이 겹치지 않게 따뜻한 색·차가운 색을 번갈아 둠
+ * 원형 그래프·분류 색 — 수입·자산은 푸른 계열, 지출·부채는 붉은 계열 한 가지 색조로 통일.
+ * 비율이 큰 항목(앞쪽)일수록 진하게, 뒤로 갈수록 옅게. 글자(text-gray-900)가 올라가도 읽히는 밝기 범위.
  */
-const PALETTE = [
-  '#d9a08f', '#8fa6bd', '#d3ba85', '#8fae9f', '#b99db4', '#7d91a6',
-  '#e3cdb0', '#a9bfae', '#b58a98', '#bfcad6', '#a39c8d', '#e2c4bb',
-];
-const colorAt = (i: number) => PALETTE[i % PALETTE.length];
+type Tone = 'blue' | 'red';
+const TONE_HSL: Record<Tone, { h: number; s: number }> = {
+  blue: { h: 211, s: 32 }, // 기준색 #8fa6bd 계열
+  red: { h: 13, s: 52 },   // 기준색 #d9a08f 계열
+};
+function toneColor(tone: Tone, i: number, n: number): string {
+  const { h, s } = TONE_HSL[tone];
+  const t = n > 1 ? i / (n - 1) : 0;
+  const l = 58 + t * 32; // 58% → 90%
+  return `hsl(${h} ${s}% ${l.toFixed(1)}%)`;
+}
 
 function toTx(r: Row): Tx | null {
   const kind: Kind | null = r.transaction_type === '지출' ? 'expense' : r.transaction_type === '수입' ? 'income' : null;
@@ -604,6 +610,8 @@ export default function StatsPage() {
     [isBalance, balGroups, cats]
   );
   const labelPos = useMemo(() => layoutLabels(pieData, kindTotal, 150), [pieData, kindTotal]);
+  const tone: Tone = kind === 'income' || kind === 'asset' ? 'blue' : 'red';
+  const colorAt = (i: number) => toneColor(tone, i, pieData.length);
 
   const step = (dir: -1 | 1) => {
     if (mode === 'all') return;
@@ -687,7 +695,7 @@ export default function StatsPage() {
                   >
                     <span className="block text-[14px]">{label}</span>
                     <span className="block truncate text-[11.5px] tabular-nums">{amount === null ? '—' : `${won(amount)}원`}</span>
-                    {kind === k && <span className="absolute inset-x-0 bottom-0 h-[3px] bg-red-500" />}
+                    {kind === k && <span className={`absolute inset-x-0 bottom-0 h-[3px] ${k === 'income' || k === 'asset' ? 'bg-blue-500' : 'bg-red-500'}`} />}
                   </button>
                 );
               })}

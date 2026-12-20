@@ -385,10 +385,10 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
                   className={`py-2.5 rounded-xl text-sm font-medium transition-all ${
                     formData.transaction_type === type
                       ? type === '수입'
-                        ? 'bg-green-600 text-white shadow-md'
+                        ? 'bg-blue-600 text-white shadow-md'
                         : type === '지출'
                         ? 'bg-red-600 text-white shadow-md'
-                        : 'bg-blue-600 text-white shadow-md'
+                        : 'bg-gray-700 text-white shadow-md'
                       : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
                   }`}
                 >
