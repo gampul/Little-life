@@ -281,3 +281,87 @@ export function toGoogleEvent(input: EventInput): Record<string, unknown> {
     end: { dateTime: `${endDate}T${end}:00`, timeZone: GOOGLE_TZ },
   };
 }
+
+// ============================================
+// 기간의 일정 읽기 (일정 API·AI 가 함께 씀)
+// ============================================
+const LIST_MAX_CALENDARS = 20;
+const LIST_MAX_PAGES = 4;
+
+interface CalendarListEntry {
+  id: string;
+  summary?: string;
+  summaryOverride?: string;
+  backgroundColor?: string;
+  accessRole?: string;
+  primary?: boolean;
+  selected?: boolean;
+  deleted?: boolean;
+}
+
+export type CalendarListResult =
+  | { status: 'not_configured' | 'not_connected' | 'list_failed'; events: CalendarEvent[]; partial: false }
+  | { status: 'ok'; events: CalendarEvent[]; partial: boolean };
+
+/** 구글 캘린더에서 보이게 해 둔 캘린더 모두(+ 기본 캘린더)의 일정. from·to 는 한국 날짜(끝 날짜 포함) */
+export async function listCalendarEvents(supabase: SupabaseClient, userId: string, from: string, to: string): Promise<CalendarListResult> {
+  if (!googleConfig()) return { status: 'not_configured', events: [], partial: false };
+  const token = await getGoogleAccessToken(supabase, userId);
+  if (!token) return { status: 'not_connected', events: [], partial: false };
+
+  const listRes = await googleFetch(token, '/users/me/calendarList?maxResults=250');
+  if (!listRes.ok) return { status: 'list_failed', events: [], partial: false };
+  const list = ((await listRes.json()) as { items?: CalendarListEntry[] }).items ?? [];
+  const calendars = list.filter((c) => !c.deleted && (c.primary || c.selected)).slice(0, LIST_MAX_CALENDARS);
+
+  const timeMin = `${from}T00:00:00+09:00`;
+  const timeMax = `${addDays(to, 1)}T00:00:00+09:00`;
+  let failed = 0;
+  const perCalendar = await Promise.all(
+    calendars.map(async (c) => {
+      const cal = {
+        id: c.id,
+        name: c.summaryOverride || c.summary || '캘린더',
+        color: c.backgroundColor ?? null,
+        canEdit: c.accessRole === 'owner' || c.accessRole === 'writer',
+      };
+      const out: CalendarEvent[] = [];
+      let pageToken = '';
+      for (let page = 0; page < LIST_MAX_PAGES; page++) {
+        const qs = new URLSearchParams({
+          timeMin,
+          timeMax,
+          singleEvents: 'true',
+          orderBy: 'startTime',
+          maxResults: '250',
+          timeZone: GOOGLE_TZ,
+        });
+        if (pageToken) qs.set('pageToken', pageToken);
+        const res = await googleFetch(token, `/calendars/${encodeURIComponent(c.id)}/events?${qs}`);
+        if (!res.ok) {
+          failed += 1;
+          break;
+        }
+        const body = (await res.json()) as { items?: Parameters<typeof shapeEvent>[0][]; nextPageToken?: string };
+        for (const ev of body.items ?? []) {
+          const shaped = shapeEvent(ev, cal);
+          if (shaped) out.push(shaped);
+        }
+        if (!body.nextPageToken) break;
+        pageToken = body.nextPageToken;
+      }
+      return out;
+    }),
+  );
+
+  const events = perCalendar
+    .flat()
+    .sort(
+      (a, b) =>
+        a.startDate.localeCompare(b.startDate) ||
+        Number(b.allDay) - Number(a.allDay) ||
+        (a.startTime ?? '').localeCompare(b.startTime ?? '') ||
+        a.title.localeCompare(b.title, 'ko'),
+    );
+  return { status: 'ok', events, partial: failed > 0 };
+}

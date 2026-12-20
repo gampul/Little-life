@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { createSupabaseServer } from '../../../../lib/supabase_ssr';
 import { kstDate, stripHtml, weekdayOf } from '../../../../lib/aiInsights';
+import { aiComplete } from '../../../../lib/aiModel';
 
 /**
  * 전체 글(Diary) 분석 리포트 — 2단계(월별 요약 → 종합)
@@ -116,10 +117,10 @@ export async function POST(request: NextRequest) {
         return `### ${d} (${weekdayOf(d)}) — ${m.title || '제목 없음'}${m.category ? ` [${m.category}]` : ''}\n${cut}`;
       });
 
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+      const { message: monthMessage } = await aiComplete(openai, {
+        light: true,
         temperature: 0.3,
-        max_tokens: 900,
+        maxTokens: 900,
         messages: [
           { role: 'system', content: SYSTEM },
           {
@@ -136,7 +137,7 @@ ${blocks.join('\n\n')}`,
           },
         ],
       });
-      const summary = completion.choices[0]?.message?.content?.trim() || '';
+      const summary = monthMessage?.content?.trim() || '';
       return NextResponse.json({ success: true, month, count: memos.length, summary });
     }
 
@@ -151,10 +152,9 @@ ${blocks.join('\n\n')}`,
       const to = body.to && isoDate.test(body.to) ? body.to : monthRange(valid[valid.length - 1].month).to;
       const span = valid.length;
 
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+      const { message: finalMessage } = await aiComplete(openai, {
         temperature: 0.4,
-        max_tokens: span > 6 ? 2600 : 2000,
+        maxTokens: span > 6 ? 2600 : 2000,
         messages: [
           { role: 'system', content: SYSTEM },
           {
@@ -182,7 +182,7 @@ ${valid.map((m) => `## ${monthLabel(m.month)} (${m.count}편)\n${m.summary}`).jo
         ],
       });
       // 모델이 H1 제목을 붙이면 제거 (UI 헤더와 중복)
-      const report = (completion.choices[0]?.message?.content?.trim() || '').replace(/^#\s+[^\n]*\n+/, '');
+      const report = (finalMessage?.content?.trim() || '').replace(/^#\s+[^\n]*\n+/, '');
       if (!report) return NextResponse.json({ error: '리포트가 비어 있습니다.' }, { status: 500 });
 
       let saved: any = null;

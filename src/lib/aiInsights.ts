@@ -4,6 +4,8 @@
  * - 루틴: routine_templates + daily_routine_checks(sub_values 포함) → 루틴별 달성률·연속일·하위 항목 합계
  * - 체중: daily_records.weight → 기간 시작/끝/최저/최고, 변화량
  * - 일기: memos → 기간 내 글 전문(HTML 제거, 글당 상한) + 카테고리
+ * - (리포트) 가계부·자산: transactions → 기간 수입·지출·분류별 합계, 지금 자산·부채·순자산 (aiFinance)
+ * - (리포트) 일정: 구글 캘린더 → 기간의 일정 + 앞으로 7일 일정 (AI_CALENDAR_ENABLED 이고 연결돼 있을 때만)
  * 모든 수치는 여기서 계산해 모델에는 "사실"만 넘긴다 (모델이 수치를 지어내지 않도록).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -13,8 +15,17 @@ import {
   type RoutineSubItem,
   type SubValues,
 } from './routineSubItems';
+import { buildFinanceContext, collectFinanceInsight, type FinanceInsight } from './aiFinance';
+import { listCalendarEvents, type CalendarEvent } from './googleCalendarServer';
 
 export type ReportKind = 'coach' | 'weekly' | 'monthly';
+
+/**
+ * 구글 캘린더 일정을 AI(OpenAI)에 보낼지.
+ * 개인정보처리방침(/privacy 3번)에 "구글 사용자 데이터를 AI 기능에 보내지 않습니다" 라고 적어 두었으므로 꺼 둔다.
+ * 켜려면 그 문구부터 고치고(구글 OAuth 동의 화면 심사에 낸 내용과도 맞춰야 함) true 로 바꾼다.
+ */
+export const AI_CALENDAR_ENABLED = false;
 
 export const REPORT_DAYS: Record<ReportKind, number> = { coach: 7, weekly: 7, monthly: 30 };
 export const REPORT_LABEL: Record<ReportKind, string> = {
@@ -97,6 +108,40 @@ export interface InsightData {
   todayDone: string[];
   /** 날짜별 달성 수/전체 (오래된 순) */
   dailyCompletion: { date: string; done: number; total: number }[];
+  /** 가계부·자산 (extras 를 켰을 때만. 읽지 못했으면 null) */
+  finance?: FinanceInsight | null;
+  /** 구글 캘린더 일정 (extras 를 켰을 때만. 연결이 없으면 null) */
+  calendar?: CalendarInsight | null;
+}
+
+export interface CalendarInsight {
+  /** 기간 안의 일정 */
+  past: CalendarEvent[];
+  /** 내일부터 7일 */
+  upcoming: CalendarEvent[];
+  /** 오늘 일정 */
+  today: CalendarEvent[];
+}
+
+/** 일정 한 줄 — "12-21(월) 14:00 회의 @장소" */
+export const eventLine = (e: CalendarEvent): string => {
+  const day = `${e.startDate.slice(5)}(${weekdayOf(e.startDate)})`;
+  const span = e.endDate !== e.startDate ? `~${e.endDate.slice(5)}` : '';
+  const time = e.allDay ? '종일' : `${e.startTime ?? ''}${e.endTime ? `-${e.endTime}` : ''}`;
+  return `${day}${span} ${time} ${e.title}${e.location ? ` @${e.location.slice(0, 40)}` : ''}`.replace(/\s+/g, ' ').trim();
+};
+
+async function collectCalendar(supabase: SupabaseClient, userId: string, from: string, to: string, today: string): Promise<CalendarInsight | null> {
+  // 기간이 길어도 일정 조회는 최근 31일 + 앞으로 7일까지만
+  const start = from < addDays(today, -31) ? addDays(today, -31) : from;
+  const end = addDays(today, 7);
+  const res = await listCalendarEvents(supabase, userId, start, end);
+  if (res.status !== 'ok') return null;
+  return {
+    past: res.events.filter((e) => e.startDate <= to && e.endDate >= start && e.startDate < today),
+    today: res.events.filter((e) => e.startDate <= today && e.endDate >= today),
+    upcoming: res.events.filter((e) => e.startDate > today),
+  };
 }
 
 export const stripHtml = (html: string): string =>
@@ -116,7 +161,13 @@ export async function collectInsightData(
   supabase: SupabaseClient,
   userId: string,
   kind: ReportKind,
-  opts?: { diaryCharLimit?: number; /** 임의 기간 (채팅 도구용). 없으면 kind 기본 기간 */ range?: { from: string; to: string } }
+  opts?: {
+    diaryCharLimit?: number;
+    /** 임의 기간 (채팅 도구용). 없으면 kind 기본 기간 */
+    range?: { from: string; to: string };
+    /** 가계부·자산·일정도 함께 읽음 (리포트·오늘의 코칭) */
+    extras?: boolean;
+  }
 ): Promise<InsightData> {
   const today = kstDate();
   const to = opts?.range?.to ?? today;
@@ -308,7 +359,25 @@ export async function collectInsightData(
     };
   });
 
-  return { kind, from, to, days, today, routines, weight, diary, todayMissed, todayDone, dailyCompletion };
+  // ---- 가계부·자산·일정 (실패해도 리포트는 만든다)
+  let finance: FinanceInsight | null | undefined;
+  let calendar: CalendarInsight | null | undefined;
+  if (opts?.extras) {
+    [finance, calendar] = await Promise.all([
+      collectFinanceInsight(supabase, userId, from, to).catch((e) => {
+        console.warn('finance insight failed:', (e as Error)?.message);
+        return null;
+      }),
+      AI_CALENDAR_ENABLED
+        ? collectCalendar(supabase, userId, from, to, today).catch((e) => {
+            console.warn('calendar insight failed:', (e as Error)?.message);
+            return null;
+          })
+        : Promise.resolve(undefined),
+    ]);
+  }
+
+  return { kind, from, to, days, today, routines, weight, diary, todayMissed, todayDone, dailyCompletion, finance, calendar };
 }
 
 /** 모델에 넘길 압축 컨텍스트 (사실만, 마크다운) */
@@ -354,6 +423,17 @@ export function buildInsightContext(d: InsightData): string {
     lines.push(`\n### ${e.date} (${weekdayOf(e.date)}) — ${e.title}${e.category ? ` [${e.category}]` : ''} (${e.chars}자)`);
     lines.push(e.text || '(본문 없음)');
   }
+
+  if (d.finance) lines.push(buildFinanceContext(d.finance));
+  else if (d.finance === null) lines.push('\n## 가계부·자산\n- 불러오지 못함');
+
+  if (d.calendar) {
+    const c = d.calendar;
+    lines.push('\n## 일정 (구글 캘린더)');
+    lines.push(`- 오늘: ${c.today.length ? c.today.map(eventLine).join(' / ') : '없음'}`);
+    lines.push(`- 앞으로 7일 (${c.upcoming.length}건): ${c.upcoming.length ? c.upcoming.slice(0, 20).map(eventLine).join(' / ') : '없음'}`);
+    lines.push(`- 지난 일정 (${c.past.length}건): ${c.past.length ? c.past.slice(-30).map(eventLine).join(' / ') : '없음'}`);
+  } else if (d.calendar === null) lines.push('\n## 일정\n- 구글 캘린더가 연결되어 있지 않음');
   return lines.join('\n');
 }
 
