@@ -58,25 +58,24 @@ interface CatStat {
 }
 
 /**
- * 원형 그래프·분류 색 — 수입·자산은 푸른 계열, 지출·부채는 붉은 계열 한 가지 색조로 통일.
- * 비율이 큰 항목(앞쪽)일수록 진하게, 뒤로 갈수록 옅게. 진한 칸의 배지 글자는 흰색.
+ * 원형 그래프·분류 색 — 수입·자산은 차가운 색 가족, 지출·부채는 따뜻한 색 가족.
+ * 진한 칸의 배지 글자는 흰색.
  */
 type Tone = 'blue' | 'red';
-// 진한 색 → 옅은 색. 밝기와 함께 색조도 조금씩 옮겨 이웃한 칸이 구분되게 함
+// 지출·부채 = 따뜻한 색 가족, 수입·자산 = 차가운 색 가족.
+// 한 색조의 명암만으로는 구분이 안 돼서, 가족 안에서 색조가 다른 차분한 색을 진한·옅은 색이 번갈아 오도록 배치
 const TONE_STOPS: Record<Tone, string[]> = {
-  red: ['#b5473f', '#c9603f', '#db7b4c', '#e69563', '#eeae80', '#f3c4a0', '#f7d8c1', '#fae8dc'],
-  blue: ['#345f8f', '#4577a6', '#5a90ba', '#72a8cb', '#8ebed8', '#abd1e3', '#c8e1ec', '#e1eef4'],
+  red: ['#c8553d', '#e6b04a', '#9c4f78', '#f0a58f', '#8c5a3c', '#e8cf8e', '#c07a9e', '#f4c6a6'],
+  blue: ['#2f5d8c', '#5fb3b3', '#6c6fb5', '#8ec3e6', '#3e7f6e', '#a9b8d9', '#4a8db7', '#b7ddd3'],
 };
 const hexRgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
-/** 항목 수(n)에 맞춰 8단계 사이를 고르게 나눠 i번째 색을 돌려줌 */
-function toneColor(tone: Tone, i: number, n: number): string {
+/** i번째 항목 색. 8개를 넘으면 한 바퀴마다 조금씩 옅게 해서 같은 색이 겹치지 않게 함 */
+function toneColor(tone: Tone, i: number, _n: number): string {
   const stops = TONE_STOPS[tone];
-  const pos = (n > 1 ? i / (n - 1) : 0) * (stops.length - 1);
-  const lo = Math.floor(pos);
-  const hi = Math.min(lo + 1, stops.length - 1);
-  const f = pos - lo;
-  const [a, b] = [hexRgb(stops[lo]), hexRgb(stops[hi])];
-  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+  const round = Math.floor(i / stops.length);
+  const mix = Math.min(round * 0.35, 0.7); // 흰색과 섞는 비율
+  const rgb = hexRgb(stops[i % stops.length]).map((v) => Math.round(v + (255 - v) * mix));
+  return `rgb(${rgb.join(',')})`;
 }
 /** 배경색이 진하면 흰 글자 */
 function onTone(color: string): string {
