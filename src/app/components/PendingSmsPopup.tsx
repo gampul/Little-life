@@ -59,8 +59,8 @@ const DEFAULT_ASSET_PREFIX = '우리은행';
 
 const TYPES: { key: TransactionType; label: string; active: string }[] = [
   { key: 'expense', label: '지출', active: 'bg-white dark:bg-gray-700 text-red-600 dark:text-red-400 shadow-sm' },
-  { key: 'income', label: '수입', active: 'bg-white dark:bg-gray-700 text-emerald-600 dark:text-emerald-400 shadow-sm' },
-  { key: 'transfer', label: '이체', active: 'bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-400 shadow-sm' },
+  { key: 'income', label: '수입', active: 'bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-400 shadow-sm' },
+  { key: 'transfer', label: '이체', active: 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 shadow-sm' },
 ];
 
 const won = (n: number) => new Intl.NumberFormat('ko-KR').format(n);
