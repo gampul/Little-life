@@ -245,13 +245,13 @@ function layoutLabels(items: { name: string; value: number }[], total: number, h
 }
 
 /**
- * 세부 분류 하나의 추이 — 월별(보고 있는 해의 1~12월) / 연도별(첫 기록이 있는 해 ~ 올해)
+ * 분류 하나(sub 가 없을 때) 또는 세부 분류 하나의 추이 — 월별(보고 있는 해의 1~12월) / 연도별(첫 기록이 있는 해 ~ 올해)
  * 그 분류의 전체 기간 거래를 한 번 받아 두고(분류 단위 캐시) 화면에서 나눠 셈
  */
 function SubTrend({
   userId, kind, category, sub, year, month, mode, color,
 }: {
-  userId: string; kind: Kind; category: string; sub: string; year: number; month: number; mode: Mode; color: string;
+  userId: string; kind: Kind; category: string; sub?: string; year: number; month: number; mode: Mode; color: string;
 }) {
   const type = kind === 'income' ? '수입' : '지출';
   const [view, setView] = useState<'month' | 'year'>(mode === 'month' ? 'month' : 'year');
@@ -266,7 +266,7 @@ function SubTrend({
   const rows = useMemo(
     () => (q.data
       ? q.data
-        .filter((r) => ((r.sub_category || '').trim() || '기타') === sub)
+        .filter((r) => sub === undefined || ((r.sub_category || '').trim() || '기타') === sub)
         .map((r) => { const k = toKst(r.date); return { y: k.getUTCFullYear(), m: k.getUTCMonth() + 1, amount: Number(r.amount) || 0 }; })
       : null),
     [q.data, sub]
@@ -998,7 +998,20 @@ export default function StatsPage() {
                         <span className="shrink-0 text-[15px] tabular-nums text-gray-900 dark:text-gray-100">{won(c.total)}원</span>
                       </button>
                       {open && (
-                        <ul className="mb-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
+                        <div className="mb-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
+                          {/* 분류 전체의 월간·연간 그래프 (세부 분류 그래프와 같은 모양) */}
+                          {userId && (
+                            <SubTrend
+                              userId={userId}
+                              kind={kind as Kind}
+                              category={c.name}
+                              year={year}
+                              month={month}
+                              mode={mode}
+                              color={colorAt(i)}
+                            />
+                          )}
+                        <ul>
                           {c.subs.map((s) => {
                             // 세부 분류가 하나뿐이면 바로 펼침
                             const subKey = `${c.name}|${s.name}`;
@@ -1017,7 +1030,7 @@ export default function StatsPage() {
                                   </span>
                                   <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(s.total)}원</span>
                                 </button>
-                                {subOpen && userId && (
+                                {subOpen && userId && c.subs.length > 1 && (
                                   <SubTrend
                                     userId={userId}
                                     kind={kind as Kind}
@@ -1056,6 +1069,7 @@ export default function StatsPage() {
                             );
                           })}
                         </ul>
+                        </div>
                       )}
                     </li>
                   );
