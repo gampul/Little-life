@@ -59,18 +59,29 @@ interface CatStat {
 
 /**
  * 원형 그래프·분류 색 — 수입·자산은 푸른 계열, 지출·부채는 붉은 계열 한 가지 색조로 통일.
- * 비율이 큰 항목(앞쪽)일수록 진하게, 뒤로 갈수록 옅게. 글자(text-gray-900)가 올라가도 읽히는 밝기 범위.
+ * 비율이 큰 항목(앞쪽)일수록 진하게, 뒤로 갈수록 옅게. 진한 칸의 배지 글자는 흰색.
  */
 type Tone = 'blue' | 'red';
-const TONE_HSL: Record<Tone, { h: number; s: number }> = {
-  blue: { h: 211, s: 32 }, // 기준색 #8fa6bd 계열
-  red: { h: 13, s: 52 },   // 기준색 #d9a08f 계열
+// 진한 색 → 옅은 색. 밝기와 함께 색조도 조금씩 옮겨 이웃한 칸이 구분되게 함
+const TONE_STOPS: Record<Tone, string[]> = {
+  red: ['#b5473f', '#c9603f', '#db7b4c', '#e69563', '#eeae80', '#f3c4a0', '#f7d8c1', '#fae8dc'],
+  blue: ['#345f8f', '#4577a6', '#5a90ba', '#72a8cb', '#8ebed8', '#abd1e3', '#c8e1ec', '#e1eef4'],
 };
+const hexRgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+/** 항목 수(n)에 맞춰 8단계 사이를 고르게 나눠 i번째 색을 돌려줌 */
 function toneColor(tone: Tone, i: number, n: number): string {
-  const { h, s } = TONE_HSL[tone];
-  const t = n > 1 ? i / (n - 1) : 0;
-  const l = 58 + t * 32; // 58% → 90%
-  return `hsl(${h} ${s}% ${l.toFixed(1)}%)`;
+  const stops = TONE_STOPS[tone];
+  const pos = (n > 1 ? i / (n - 1) : 0) * (stops.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(lo + 1, stops.length - 1);
+  const f = pos - lo;
+  const [a, b] = [hexRgb(stops[lo]), hexRgb(stops[hi])];
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+}
+/** 배경색이 진하면 흰 글자 */
+function onTone(color: string): string {
+  const [r, g, b] = (color.match(/\d+/g) || []).map(Number);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 150 ? '#ffffff' : '#111827';
 }
 
 function toTx(r: Row): Tx | null {
@@ -946,8 +957,8 @@ export default function StatsPage() {
                             aria-expanded={open}
                           >
                             <span
-                              className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums text-gray-900"
-                              style={{ backgroundColor: colorAt(i) }}
+                              className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums"
+                              style={{ backgroundColor: colorAt(i), color: onTone(colorAt(i)) }}
                             >
                               {pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%
                             </span>
@@ -994,8 +1005,8 @@ export default function StatsPage() {
                         aria-expanded={open}
                       >
                         <span
-                          className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums text-gray-900"
-                          style={{ backgroundColor: colorAt(i) }}
+                          className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums"
+                          style={{ backgroundColor: colorAt(i), color: onTone(colorAt(i)) }}
                         >
                           {pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%
                         </span>
