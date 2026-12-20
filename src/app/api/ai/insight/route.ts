@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { createSupabaseServer } from '../../../../lib/supabase_ssr';
 import { buildInsightContext, collectInsightData, kstDate } from '../../../../lib/aiInsights';
+import { aiComplete } from '../../../../lib/aiModel';
 
 /**
  * Daily 상단 "오늘의 한 줄" — 최근 14일 루틴·체중·일기를 읽고 1~2문장 인사이트.
@@ -55,16 +56,16 @@ async function generate(supabase: any, userId: string) {
   facts.push(`오늘 남음: ${data.todayMissed.length ? data.todayMissed.join(', ') : '없음'}`);
   const streaks = data.routines.filter((r) => r.streak >= 3).map((r) => `${r.label} ${r.streak}일 연속`);
   if (streaks.length) facts.push(`연속 기록: ${streaks.join(', ')}`);
-  const completion = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+  const { message } = await aiComplete(openai, {
+    light: true,
     temperature: 0.7,
-    max_tokens: 160,
+    maxTokens: 160,
     messages: [
       { role: 'system', content: SYSTEM },
       { role: 'user', content: `[오늘의 사실 — ${today}]\n- ${facts.join('\n- ')}\n\n[참고 데이터 — 최근 14일]\n${context}\n\n오늘의 한 줄을 써줘.` },
     ],
   });
-  const text = (completion.choices[0]?.message?.content || '')
+  const text = (message?.content || '')
     .trim()
     .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
     .replace(/\n+/g, ' ')

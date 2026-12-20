@@ -26,8 +26,8 @@ interface SavedReport {
 
 const REPORT_TYPES: { id: ReportKind; label: string; icon: string; desc: string }[] = [
   { id: 'coach', label: '오늘의 코칭', icon: '☀️', desc: '오늘 할 것 + 한 줄 응원' },
-  { id: 'weekly', label: '주간 리포트', icon: '📈', desc: '지난 7일 루틴·체중·일기' },
-  { id: 'monthly', label: '월간 리포트', icon: '🗓️', desc: '지난 30일 흐름과 제안' },
+  { id: 'weekly', label: '주간 리포트', icon: '📈', desc: '지난 7일 생활 + 돈의 흐름' },
+  { id: 'monthly', label: '월간 리포트', icon: '🗓️', desc: '지난 30일 생활·지출·자산' },
   { id: 'archive', label: '전체 글 분석', icon: '📚', desc: 'Diary 전체를 월별로 읽고 종합' },
 ];
 
@@ -70,7 +70,7 @@ export default function AIPage() {
       setMessages([{
         id: 'welcome',
         role: 'assistant',
-        content: '무엇을 도와드릴까요?',
+        content: '무엇을 도와드릴까요? 루틴·체중·일기뿐 아니라 가계부와 자산도 함께 보고 답해 드려요.\n\n예: "이번 달 지출을 지난달과 비교해줘", "배당금 월별 추이 보여줘", "요즘 내 생활과 소비를 같이 분석해줘"',
         timestamp: new Date(),
       }]);
     }
@@ -390,7 +390,7 @@ export default function AIPage() {
             {isGeneratingReport && !showArchivePanel && (
               <div className="flex flex-col items-center justify-center py-12">
                 <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
-                <div className="text-sm text-gray-500 dark:text-gray-400">루틴·체중·일기를 읽고 있어요...</div>
+                <div className="text-sm text-gray-500 dark:text-gray-400">루틴·체중·일기·가계부·자산을 읽고 있어요...</div>
               </div>
             )}
 
@@ -431,7 +431,7 @@ export default function AIPage() {
               <div className="text-center py-12">
                 <div className="text-4xl mb-4">🤖</div>
                 <div className="text-gray-500 dark:text-gray-400 text-sm leading-relaxed">
-                  위 버튼을 누르면 Daily 루틴·체중과 Diary 일기를 읽고
+                  위 버튼을 누르면 루틴·체중·일기와 가계부·자산을 함께 읽고
                   <br />
                   요약 · 분석 · 제안을 만들어 드려요.
                 </div>

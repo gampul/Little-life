@@ -11,11 +11,23 @@ import {
 } from '../../../../lib/aiInsights';
 import { normalizeSubItems, normalizeSubValues, summarizeSubValues } from '../../../../lib/routineSubItems';
 import { isEmbeddingSetupMissing, searchMemosSemantic } from '../../../../lib/memoEmbeddings';
+import { aiComplete } from '../../../../lib/aiModel';
+import {
+  getFlowSummary,
+  getMonthlyTrend,
+  loadBalanceBook,
+  netWorthTrend,
+  searchTransactions,
+  signedWonText,
+  wonText,
+} from '../../../../lib/aiFinance';
+import { AI_CALENDAR_ENABLED, eventLine } from '../../../../lib/aiInsights';
+import { listCalendarEvents } from '../../../../lib/googleCalendarServer';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY || '' });
 
 const MAX_HISTORY = 16; // 최근 대화 턴 수
-const MAX_TOOL_ROUNDS = 4; // 도구 호출 라운드 상한
+const MAX_TOOL_ROUNDS = 5; // 도구 호출 라운드 상한
 const MAX_MESSAGE_CHARS = 2000; // 한 번에 보낼 수 있는 질문 길이
 
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
@@ -41,7 +53,7 @@ const clampRange = (from?: string, to?: string, defaultDays = 7) => {
 // ============================================
 // 도구 정의 — "무엇을 알고 싶은가" 단위
 // ============================================
-const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+const allTools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
     type: 'function',
     function: {
@@ -122,7 +134,105 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_finance_summary',
+      description:
+        '기간의 가계부 요약: 수입·지출 합계와 건수, 수입−지출, 분류별·세부 분류별 지출/수입(금액·비율·건수), 금액이 큰 지출, 그리고 바로 앞 같은 길이 기간과의 비교. "이번 달 얼마 썼어", "지난주 지출 어땠어", "식비 비중", "어디에 제일 많이 썼어", "지난달보다 늘었어?" 류. 자산이체는 수입·지출에 넣지 않는다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: 'string', description: '시작일 YYYY-MM-DD (기본: 이번 달 1일)' },
+          to: { type: 'string', description: '종료일 YYYY-MM-DD (기본: 오늘)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_finance_trend',
+      description:
+        '월별 수입 또는 지출 추이(최근 N개월, 이번 달은 오늘까지). 분류·세부 분류로 좁힐 수 있다. "배당금 월별로", "올해 식비 추이", "카페에 매달 얼마 써", "근로소득 변화" 류. 분류 이름은 부분 일치.',
+      parameters: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: ['수입', '지출'], description: '수입 또는 지출' },
+          category: { type: 'string', description: '분류 이름 (선택, 목록 참고)' },
+          sub_category: { type: 'string', description: '세부 분류 이름 (선택)' },
+          months: { type: 'number', description: '최근 몇 개월 (기본 12, 최대 60)' },
+        },
+        required: ['type'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_transactions',
+      description:
+        '개별 거래 찾기. 메모·분류·세부 분류에 들어간 단어, 분류, 계좌(결제수단), 기간, 최소 금액으로 찾고 합계·건수와 목록을 돌려준다. "스타벅스에 얼마 썼어", "10만원 넘게 쓴 것", "KODEX 배당 내역", "우리카드로 결제한 것", "어제 뭐 샀어" 류. 기간을 안 주면 전체 기간.',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '메모·분류·세부 분류에 포함된 단어 (선택)' },
+          category: { type: 'string', description: '분류 이름 (선택)' },
+          asset: { type: 'string', description: '계좌·카드 이름 (선택, 부분 일치)' },
+          type: { type: 'string', enum: ['수입', '지출', '자산이체'], description: '유형 (선택. 생략하면 수입·지출)' },
+          from: { type: 'string', description: '시작일 YYYY-MM-DD (선택)' },
+          to: { type: 'string', description: '종료일 YYYY-MM-DD (선택)' },
+          min_amount: { type: 'number', description: '이 금액 이상만 (선택)' },
+          sort: { type: 'string', enum: ['recent', 'amount'], description: '최신순(기본) 또는 금액 큰 순' },
+          limit: { type: 'number', description: '목록 최대 개수 (기본 15, 최대 40)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_assets',
+      description:
+        '자산·부채·순자산. 기준일의 합계, 그룹별(현금·예금, 투자, 부동산, 카드, 대출 등) 금액과 비율, 그룹 안 계좌별 잔액, 그리고 한 달 전·1년 전과의 비교. "내 순자산 얼마야", "자산 구성", "부채 얼마 남았어", "카드값 얼마 쌓였어", "작년보다 얼마 늘었어" 류.',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: '기준일 YYYY-MM-DD (기본: 오늘)' },
+          compare_date: { type: 'string', description: '따로 비교하고 싶은 날짜 YYYY-MM-DD (선택)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_networth_trend',
+      description: '월말 기준 자산·부채·순자산 추이(최근 N개월, 이번 달은 오늘까지). "순자산 추이", "자산이 언제부터 늘었어", "부채 줄고 있어?" 류.',
+      parameters: {
+        type: 'object',
+        properties: { months: { type: 'number', description: '최근 몇 개월 (기본 12, 최대 60)' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_calendar_events',
+      description:
+        '구글 캘린더 일정(지난 일정·앞으로의 일정 모두). "이번 주 일정", "내일 뭐 있어", "지난주에 약속 많았나", 일정과 루틴·지출을 함께 볼 때. 한 번에 최대 62일.',
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: 'string', description: '시작일 YYYY-MM-DD (기본: 오늘)' },
+          to: { type: 'string', description: '종료일 YYYY-MM-DD (기본: 시작일+6일)' },
+        },
+      },
+    },
+  },
 ];
+// 구글 캘린더 일정은 개인정보처리방침에 맞춰 꺼 둠 (AI_CALENDAR_ENABLED 참고)
+const tools = allTools.filter((t) => AI_CALENDAR_ENABLED || (t.type === 'function' && t.function.name !== 'get_calendar_events'));
 
 // ============================================
 // 도구 구현
@@ -321,12 +431,13 @@ async function rerankMatches<T extends { date: string; title: string; text: stri
     .map((c, i) => `[${i}] ${c.date} — ${c.title}\n${c.text.replace(/\s+/g, ' ').slice(0, RERANK_SNIPPET)}`)
     .join('\n\n');
   try {
-    const completion = await openai.chat.completions.create(
+    const { message: rerankMessage } = await aiComplete(
+      openai,
       {
-        model: 'gpt-4o-mini',
+        light: true,
         temperature: 0,
-        max_tokens: 400,
-        response_format: { type: 'json_object' },
+        maxTokens: 400,
+        json: true,
         messages: [
           {
             role: 'system',
@@ -343,7 +454,7 @@ JSON 으로만 답한다: {"scores":[{"i":0,"s":3},...]} — 모든 후보를 �
       },
       { timeout: RERANK_TIMEOUT_MS }
     );
-    const raw = completion.choices[0]?.message?.content || '';
+    const raw = rerankMessage?.content || '';
     const parsed = JSON.parse(raw) as { scores?: { i: number; s: number }[] };
     const score = new Map<number, number>();
     for (const x of parsed.scores || []) {
@@ -428,6 +539,185 @@ async function semanticSearchDiary(
   }
 }
 
+// ---- 가계부·자산·일정 ----
+const validDate = (v: unknown): v is string => typeof v === 'string' && isoDate.test(v) && !Number.isNaN(Date.parse(v));
+/** 가계부 기간: 미래는 오늘로, 최대 3년 */
+const financeRange = (from?: string, to?: string) => {
+  const today = kstDate();
+  let t = validDate(to) ? to : today;
+  if (t > today) t = today;
+  let f = validDate(from) ? from : `${t.slice(0, 7)}-01`;
+  if (f > t) f = t;
+  if (Date.parse(t) - Date.parse(f) > 1096 * 86400000) f = addDays(t, -1095);
+  return { from: f, to: t };
+};
+const pctChange = (cur: number, prev: number) => (prev > 0 ? `${cur >= prev ? '+' : ''}${Math.round(((cur - prev) / prev) * 100)}%` : '비교 불가(직전 0원)');
+
+async function getFinanceSummary(args: { from?: string; to?: string }) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const { from, to } = financeRange(args.from, args.to);
+  const f = await getFlowSummary(supabase, userId, from, to);
+  if (f.incomeCount + f.expenseCount === 0) {
+    return { period: `${from} ~ ${to}`, message: '이 기간에는 수입·지출 기록이 없습니다.', previousPeriod: `${f.prevFrom} ~ ${f.prevTo}`, previousExpense: wonText(f.prevExpense) };
+  }
+  const cat = (c: (typeof f.expenseByCategory)[number]) => ({
+    category: c.category,
+    total: wonText(c.total),
+    share: `${c.share}%`,
+    count: c.count,
+    previous: wonText(c.prevTotal),
+    change: signedWonText(c.total - c.prevTotal),
+    ...(c.subs.length > 1 || (c.subs[0] && c.subs[0].name !== '기타')
+      ? { subs: c.subs.slice(0, 8).map((s) => `${s.name} ${wonText(s.total)} (${s.count}건)`) }
+      : {}),
+  });
+  return {
+    period: `${from} ~ ${to} (${f.days}일)`,
+    previousPeriod: `${f.prevFrom} ~ ${f.prevTo} (바로 앞 ${f.days}일)`,
+    income: { total: wonText(f.income), count: f.incomeCount, previous: wonText(f.prevIncome), change: pctChange(f.income, f.prevIncome) },
+    expense: { total: wonText(f.expense), count: f.expenseCount, previous: wonText(f.prevExpense), change: pctChange(f.expense, f.prevExpense), perDay: wonText(f.expense / f.days) },
+    net: signedWonText(f.net),
+    expenseByCategory: f.expenseByCategory.slice(0, 15).map(cat),
+    incomeByCategory: f.incomeByCategory.slice(0, 10).map(cat),
+    largestExpenses: f.topExpenses.map((t) => `${t.date} ${wonText(t.amount)} ${t.category}${t.memo ? ` — ${t.memo}` : ''}`),
+  };
+}
+
+async function getFinanceTrend(args: { type?: string; category?: string; sub_category?: string; months?: number }) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const type = args.type === '수입' ? '수입' : '지출';
+  const t = await getMonthlyTrend(supabase, userId, {
+    type,
+    category: args.category?.trim() || null,
+    subCategory: args.sub_category?.trim() || null,
+    months: Number(args.months) || 12,
+  });
+  return {
+    type,
+    category: t.category ?? '전체',
+    subCategory: t.subCategory ?? undefined,
+    months: t.months.map((m) => `${m.month}: ${wonText(m.total)} (${m.count}건)`),
+    total: wonText(t.total),
+    averageOfMonthsWithRecords: wonText(t.average),
+    note: `마지막 달(${t.months[t.months.length - 1]?.month})은 오늘까지의 합계입니다.${t.total === 0 ? ' 조건에 맞는 거래가 없습니다 — 분류 이름을 확인하세요.' : ''}`,
+  };
+}
+
+async function searchTx(args: {
+  keyword?: string; category?: string; asset?: string; type?: string; from?: string; to?: string; min_amount?: number; sort?: string; limit?: number;
+}) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const today = kstDate();
+  const to = validDate(args.to) ? (args.to > today ? today : args.to) : null;
+  const from = validDate(args.from) ? args.from : null;
+  const limit = Math.max(1, Math.min(40, Math.round(Number(args.limit) || 15)));
+  const type = args.type === '수입' || args.type === '지출' || args.type === '자산이체' ? args.type : undefined;
+  const r = await searchTransactions(supabase, userId, {
+    from,
+    to,
+    keyword: args.keyword?.trim() || undefined,
+    category: args.category?.trim() || undefined,
+    asset: args.asset?.trim() || undefined,
+    type,
+    minAmount: Number(args.min_amount) || undefined,
+    sort: args.sort === 'amount' ? 'amount' : 'recent',
+    limit,
+  });
+  if (r.matched === 0) return { period: `${from ?? '처음'} ~ ${to ?? today}`, message: '조건에 맞는 거래가 없습니다.' };
+  return {
+    period: `${from ?? '처음'} ~ ${to ?? today}`,
+    matched: `${r.matched}건, 합계 ${wonText(r.total)}${type ? '' : ' (수입·지출이 섞여 있을 수 있음 — type 을 확인)'}`,
+    showing: r.shown.length,
+    transactions: r.shown.map((t) => ({
+      date: t.date,
+      type: t.type,
+      amount: wonText(t.amount),
+      category: t.sub_category ? `${t.category} > ${t.sub_category}` : t.category,
+      account: t.transfer_asset ? `${t.asset} → ${t.transfer_asset}` : t.asset,
+      memo: t.memo,
+    })),
+  };
+}
+
+async function getAssets(args: { date?: string; compare_date?: string }) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const today = kstDate();
+  const date = validDate(args.date) && args.date <= today ? args.date : today;
+  const book = await loadBalanceBook(supabase, userId);
+  if (!book.firstDate) return { message: '거래 기록이 없어 자산을 계산할 수 없습니다.' };
+  const snap = book.snapshot(date);
+  const cmp = (label: string, d: string) => {
+    if (d < book.firstDate!) return null;
+    const p = book.at(d);
+    return { when: `${label} (${d})`, netWorth: wonText(p.netWorth), assets: wonText(p.assets), debts: wonText(p.debts), netWorthChangeSince: signedWonText(snap.netWorth - p.netWorth) };
+  };
+  const [y, m, d] = date.split('-').map(Number);
+  const monthAgo = addDays(date, -30);
+  const yearAgo = `${y - 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, 28)).padStart(2, '0')}`;
+  const group = (g: (typeof snap.assetGroups)[number]) => ({
+    group: g.name,
+    total: wonText(g.total),
+    share: `${g.share}%`,
+    accounts: g.accounts.slice(0, 12).map((a) => `${a.name} ${wonText(a.amount)}`),
+    ...(g.accounts.length > 12 ? { moreAccounts: g.accounts.length - 12 } : {}),
+  });
+  return {
+    asOf: date,
+    assets: wonText(snap.assets),
+    debts: wonText(snap.debts),
+    netWorth: wonText(snap.netWorth),
+    assetGroups: snap.assetGroups.map(group),
+    debtGroups: snap.debtGroups.map(group),
+    comparisons: [
+      cmp('30일 전', monthAgo),
+      cmp('1년 전', yearAgo),
+      validDate(args.compare_date) && args.compare_date < date ? cmp('요청한 날짜', args.compare_date) : null,
+    ].filter(Boolean),
+    note: '가계부 거래를 모두 더해 계산한 계좌 잔액입니다. 잔액이 0보다 크면 자산, 작으면 부채(카드로 쓰고 아직 갚지 않은 돈 포함)로 셉니다. 투자 자산은 기록한 금액 기준이며 시세를 자동으로 반영하지 않습니다.',
+  };
+}
+
+async function getNetworthTrend(args: { months?: number }) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const book = await loadBalanceBook(supabase, userId);
+  if (!book.firstDate) return { message: '거래 기록이 없어 자산을 계산할 수 없습니다.' };
+  const points = netWorthTrend(book, Number(args.months) || 12);
+  const first = points[0];
+  const last = points[points.length - 1];
+  return {
+    monthEnds: points.map((p) => `${p.date}: 순자산 ${wonText(p.netWorth)} (자산 ${wonText(p.assets)}, 부채 ${wonText(p.debts)})`),
+    change: first && last ? `${first.date} → ${last.date} 순자산 ${signedWonText(last.netWorth - first.netWorth)}` : undefined,
+    note: '각 달의 마지막 날 기준이며, 마지막 줄은 오늘까지입니다.',
+  };
+}
+
+async function getCalendarEvents(args: { from?: string; to?: string }) {
+  const { supabase, userId } = await getSupabaseWithUserId();
+  if (!userId) return { error: '로그인이 필요합니다.' };
+  const today = kstDate();
+  const from = validDate(args.from) ? args.from : today;
+  let to = validDate(args.to) && args.to >= from ? args.to : addDays(from, 6);
+  if (Date.parse(to) - Date.parse(from) > 61 * 86400000) to = addDays(from, 61);
+  const res = await listCalendarEvents(supabase, userId, from, to);
+  if (res.status === 'not_configured' || res.status === 'not_connected') {
+    return { error: '구글 캘린더가 연결되어 있지 않습니다. 설정에서 구글 캘린더를 연결하면 일정을 볼 수 있습니다.' };
+  }
+  if (res.status === 'list_failed') return { error: '구글 캘린더에서 일정을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' };
+  return {
+    period: `${from} ~ ${to}`,
+    today: `${today} (${weekdayOf(today)})`,
+    count: res.events.length,
+    events: res.events.slice(0, 120).map((e) => `${eventLine(e)}${e.calendarName ? ` [${e.calendarName}]` : ''}`),
+    ...(res.events.length > 120 ? { note: `일정이 많아 앞의 120건만 보여 줍니다 (전체 ${res.events.length}건). 기간을 좁혀 다시 조회하세요.` } : {}),
+    ...(res.partial ? { warning: '일부 캘린더는 불러오지 못했습니다.' } : {}),
+  };
+}
+
 type ToolCtx = { question: string; trace?: Record<string, unknown>[] };
 
 async function executeTool(name: string, args: any, ctx: ToolCtx) {
@@ -442,6 +732,18 @@ async function executeTool(name: string, args: any, ctx: ToolCtx) {
       return searchDiary(args || {});
     case 'get_weight_trend':
       return getWeightTrend(args || {});
+    case 'get_finance_summary':
+      return getFinanceSummary(args || {});
+    case 'get_finance_trend':
+      return getFinanceTrend(args || {});
+    case 'search_transactions':
+      return searchTx(args || {});
+    case 'get_assets':
+      return getAssets(args || {});
+    case 'get_networth_trend':
+      return getNetworthTrend(args || {});
+    case 'get_calendar_events':
+      return AI_CALENDAR_ENABLED ? getCalendarEvents(args || {}) : { error: '일정 조회는 꺼져 있습니다.' };
     default:
       return { error: `알 수 없는 도구: ${name}` };
   }
@@ -460,7 +762,28 @@ async function buildSystemPrompt(): Promise<string> {
 
   let routineLines = '- (루틴 정보를 불러오지 못함)';
   let categoryLine = '(없음)';
+  let expenseCats = '(기록 없음)';
+  let incomeCats = '(기록 없음)';
   if (userId) {
+    // 최근 거래 1,000건에서 쓰인 분류 (많이 쓴 순) — 분류 이름 해석의 기준
+    const { data: recentTx } = await supabase
+      .from('transactions')
+      .select('transaction_type, category')
+      .eq('user_id', userId)
+      .in('transaction_type', ['수입', '지출'])
+      .order('date', { ascending: false })
+      .limit(1000);
+    const count = (type: string) => {
+      const m = new Map<string, number>();
+      for (const r of (recentTx ?? []) as { transaction_type: string; category: string | null }[]) {
+        if (r.transaction_type !== type) continue;
+        const k = (r.category || '').trim() || '미분류';
+        m.set(k, (m.get(k) ?? 0) + 1);
+      }
+      return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k]) => k).join(', ');
+    };
+    expenseCats = count('지출') || expenseCats;
+    incomeCats = count('수입') || incomeCats;
     const { data: cats } = await supabase.from('memo_categories').select('name').order('sort_order', { ascending: true }).limit(50);
     if (cats?.length) categoryLine = cats.map((c: any) => c.name).filter(Boolean).join(', ');
     const { data } = await supabase
@@ -482,7 +805,7 @@ async function buildSystemPrompt(): Promise<string> {
   }
 
   return `# 역할
-너는 "Little Life" 앱 사용자의 개인 라이프 코치이자 데이터 비서다. 사용자가 매일 기록하는 Daily(루틴 체크, 체중)와 Diary(일기)를 도구로 조회해 답한다.
+너는 "Little Life" 앱 사용자의 개인 라이프 코치이자 데이터 비서다. 사용자가 이 앱에 쌓아 온 모든 기록 — Daily(루틴 체크, 체중), Diary(일기), 가계부(수입·지출), 자산·부채${AI_CALENDAR_ENABLED ? ', 구글 캘린더 일정' : ''} — 을 도구로 조회해 답하고, 필요하면 여러 기록을 엮어 분석·조언한다.
 
 # 오늘
 - 오늘: ${today} (${wd}요일). 이번 주: ${monday} ~ ${today} (월요일 시작). 어제: ${addDays(today, -1)}.
@@ -494,6 +817,15 @@ ${routineLines}
 # Diary 카테고리
 ${categoryLine}
 
+# 가계부 분류 (최근 거래 기준, 많이 쓴 순)
+- 지출: ${expenseCats}
+- 수입: ${incomeCats}
+
+# 돈·자산 데이터의 뜻
+- 금액은 모두 원. 가계부 날짜는 한국 시간 기준. "이번 달"은 ${today.slice(0, 7)}-01 ~ 오늘, "지난달"은 달력의 지난달 1일 ~ 말일, "올해"는 ${today.slice(0, 4)}-01-01 ~ 오늘.
+- 자산이체(계좌 사이 이동, 카드값 결제 포함)는 수입·지출이 아니다. 지출은 결제한 날 기준으로 잡힌다(카드로 쓴 돈은 쓴 날의 지출이고, 갚기 전까지 카드 부채로 쌓인다).
+- 자산·부채는 가계부 거래를 모두 더한 계좌 잔액이다. 투자 자산은 사용자가 기록한 금액이며 시세를 자동 반영하지 않는다.
+
 # 답하는 원칙
 1. 먼저 사용자가 무엇을 알고 싶은지 정한다: (a) 사실 확인(며칠 했나, 몇 kg인가) (b) 흐름·비교(늘었나, 지난주보다) (c) 일기 내용·감정 (d) 조언·다음 행동 (e) 그냥 대화(인사, 감사, 의견). 이전 대화의 주제·날짜·루틴명을 이어받는다 ("그럼 지난주는?" → 같은 루틴, 지난주 기간).
 2. 데이터가 필요하면 도구를 호출한다. 필요 없는 대화(인사, 감사, 개념 질문, 이미 조회한 데이터로 답할 수 있는 후속 질문)에는 호출하지 않는다. 한 질문에 여러 조회가 필요하면 이어서 호출한다 (예: 루틴 통계로 무너진 날을 찾고 → 그날 상세를 본다).
@@ -502,9 +834,13 @@ ${categoryLine}
 5. 조언은 조회한 데이터에 근거해 구체적으로 (어떤 루틴을, 언제, 어떻게). 뻔한 일반론은 피한다.
 6. 일기 내용을 말할 때는 사용자의 표현을 짧게 인용하고, 과잉 해석·진단은 하지 않는다.
 7. 일기 질문은 두 도구를 구분한다: 주제·감정·상황("~에 대해 뭐라고 썼어", "비슷한 고민", "예전에 ~ 생각한 적")은 semantic_search_diary 를 먼저 쓴다(기간 제한 없음, 표현이 달라도 찾음). 정확한 단어·고유명사, 특정 기간/카테고리의 글 목록·요약은 search_diary 를 쓴다. 검색 결과에 없는 글은 없다고 말한다. 답할 때는 날짜(와 제목)를 함께 적어 사용자가 원문을 찾을 수 있게 한다.
+8. 돈 질문은 도구를 구분한다: 기간의 합계·분류별 비중·직전 기간 비교는 get_finance_summary, 월별 흐름은 get_finance_trend, 특정 가게·종목·단어나 개별 내역은 search_transactions, 지금 가진 것·빚·순자산은 get_assets, 순자산의 변화는 get_networth_trend. 분류 이름이 애매하면 위 목록에서 가장 가까운 것을 고르고 답에 밝힌다. 금액은 도구 결과의 값을 그대로 쓰고, 도구가 주지 않은 합계·비율·평균을 직접 계산하지 않는다(필요하면 기간을 바꿔 다시 조회한다).
+9. "분석해줘", "조언해줘", "요즘 나 어때"처럼 넓은 질문은 한 영역만 보지 말고 관련된 기록을 함께 조회한다(예: 루틴 통계 + 가계부 요약, 필요하면 일기·체중). 영역 사이의 연결은 데이터에서 실제로 보일 때만 말하고("루틴이 무너진 주에 외식비가 늘었다"), 근거 없는 인과는 만들지 않는다.
+10. 돈에 대한 조언은 사용자의 실제 숫자에 근거한 관찰과 선택지로 한다(어느 분류가 얼마나 늘었는지, 줄이면 한 달에 얼마인지 — 단, 그 숫자는 도구 결과에 있는 것만). 특정 종목·금융상품을 사거나 팔라고 권하지 않고, 세금·대출 같은 결정은 확인이 필요한 부분을 짚어 준다.
+11. ${AI_CALENDAR_ENABLED ? '일정 질문은 get_calendar_events 로 조회한다. 앞으로의 일정도 조회할 수 있다. 캘린더가 연결되어 있지 않다는 결과가 오면 그대로 알려 준다.' : '구글 캘린더 일정은 볼 수 없다. 일정을 물으면 지금은 일정 데이터가 AI 에 연결되어 있지 않다고 알려 준다.'}
 
 # 말투·형식
-- 한국어 존댓말, 친근하고 담백하게. 질문 크기에 맞게: 단순 확인은 1~3문장, 분석·조언은 짧은 문단 몇 개. 마크다운 목록·굵게는 필요할 때만.
+- 한국어 존댓말, 친근하고 담백하게. 질문 크기에 맞게: 단순 확인은 1~3문장, 분석·조언은 짧은 문단 몇 개. 마크다운 목록·굵게는 필요할 때만. 금액이 여러 개면 목록이나 표로 정리한다.
 - 마지막에 도구 이름이나 내부 동작을 언급하지 않는다.`;
 }
 
@@ -548,18 +884,19 @@ export async function POST(request: NextRequest) {
 
     const functionsUsed: string[] = [];
     let finalText = '';
+    let modelUsed = '';
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+      const completion = await aiComplete(openai, {
         messages,
         tools,
         // 마지막 라운드에서는 도구 없이 답을 마무리
-        tool_choice: round === MAX_TOOL_ROUNDS ? 'none' : 'auto',
-        max_tokens: 1200,
+        toolChoice: round === MAX_TOOL_ROUNDS ? 'none' : 'auto',
+        maxTokens: 1800,
         temperature: 0.4,
       });
-      const msg = completion.choices[0]?.message;
+      modelUsed = completion.model;
+      const msg = completion.message;
       if (!msg) break;
 
       const calls = (msg.tool_calls || []).filter((c: any) => c.type === 'function');
@@ -592,7 +929,7 @@ export async function POST(request: NextRequest) {
 
     if (!finalText) finalText = '답을 정리하지 못했어요. 질문을 조금 다르게 해 주시면 다시 찾아볼게요.';
 
-    return NextResponse.json({ success: true, response: finalText, functionsUsed, ...(trace ? { trace } : {}) });
+    return NextResponse.json({ success: true, response: finalText, functionsUsed, model: modelUsed, ...(trace ? { trace } : {}) });
   } catch (error: any) {
     console.error('AI Chat Error:', error);
     return NextResponse.json({ error: error.message || 'AI 응답 생성 중 오류가 발생했습니다.' }, { status: 500 });
