@@ -12,7 +12,7 @@ import { CategoryManager } from './components/CategoryManager';
 import { CardPaymentSheet } from './components/CardPaymentSheet';
 import { CARD_PAYMENT_DAY, isCardAccount, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
 import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
-import { TransactionForm, kstDateString, type TransactionData } from '../ledger/components/TransactionForm';
+import { TransactionForm, kstDateString, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
 
 type Category = AssetCategory;
 type Mapping = AssetMapping;
@@ -31,6 +31,7 @@ interface AssetTx {
   date: string;
   transaction_type: string;
   category: string | null;
+  sub_category: string | null;
   amount: number;
   memo: string | null;
   asset: string;
@@ -135,7 +136,7 @@ export default function AssetsPage() {
     for (let from = 0; from < 20000; from += PAGE) {
       const { data } = await supabase
         .from('transactions')
-        .select('id, date, transaction_type, category, amount, memo, asset, transfer_asset')
+        .select('id, date, transaction_type, category, sub_category, amount, memo, asset, transfer_asset')
         .eq('user_id', userId)
         .or(`asset.eq."${safe}",transfer_asset.eq."${safe}"`)
         .gte('date', kstMonthStartIso(y, 1))
@@ -203,6 +204,57 @@ export default function AssetsPage() {
     // 방금 등록한 거래가 보이도록 그 해로 옮기고, 잔액·가계부·통계 캐시를 새로 받음
     const ym = data.date.slice(0, 4);
     if (openAsset && ym <= currentYm().slice(0, 4)) setOpenYm(ym);
+    setAssetTx({});
+    invalidateFinance(queryClient);
+  };
+
+  // 펼친 계좌의 거래를 눌러 수정·삭제 (통계 화면과 같은 방식)
+  const [editing, setEditing] = useState<EditableTransaction | null>(null);
+  const openEdit = (t: AssetTx) => {
+    const type = t.transaction_type === '수입' ? '수입' : t.transaction_type === '자산이체' ? '자산이체' : '지출';
+    setEditing({
+      id: t.id,
+      date: t.date,
+      amount: Number(t.amount) || 0,
+      transaction_type: type,
+      is_transfer: type === '자산이체',
+      asset: t.asset || '',
+      transfer_asset: t.transfer_asset,
+      category: t.category || '',
+      sub_category: t.sub_category,
+      memo: t.memo,
+    });
+  };
+  const handleEditSubmit = async (data: TransactionData) => {
+    if (!supabase || !userId || !editing) throw new Error('로그인이 필요합니다');
+    // 날짜 그대로면 시각 유지, 바꾸면 원래 시:분:초를 새 날짜에 붙임
+    const kstTime = new Date(new Date(editing.date).getTime() + 9 * 3600 * 1000).toISOString().slice(11, 19);
+    const dateIso = kstYmd(editing.date) === data.date
+      ? editing.date
+      : new Date(`${data.date}T${kstTime}+09:00`).toISOString();
+    const { error } = await supabase
+      .from('transactions')
+      .update({
+        date: dateIso,
+        amount: data.amount,
+        transaction_type: data.transaction_type,
+        is_transfer: data.is_transfer,
+        asset: data.asset,
+        transfer_asset: data.transfer_asset || null,
+        category: data.category,
+        sub_category: data.sub_category || null,
+        memo: data.memo || null,
+      })
+      .eq('id', editing.id)
+      .eq('user_id', userId);
+    if (error) throw error;
+    setAssetTx({});
+    invalidateFinance(queryClient);
+  };
+  const handleEditDelete = async (id: string) => {
+    if (!supabase || !userId) return;
+    const { error } = await supabase.from('transactions').delete().eq('id', id).eq('user_id', userId);
+    if (error) throw error;
     setAssetTx({});
     invalidateFinance(queryClient);
   };
@@ -404,7 +456,13 @@ export default function AssetsPage() {
                                         : t.memo || t.category || '';
                                       const time = kstTimeLabel(t.date);
                                       return (
-                                        <li key={t.id} className="flex items-center gap-2 py-1.5 text-[12.5px]">
+                                        <li key={t.id}>
+                                          <button
+                                            type="button"
+                                            onClick={() => openEdit(t)}
+                                            className="flex w-full items-center gap-2 rounded-md py-1.5 text-left text-[12.5px] hover:bg-gray-100 dark:hover:bg-gray-700/60"
+                                            aria-label={`${label} 거래 수정`}
+                                          >
                                           <span className="w-[74px] shrink-0 tabular-nums text-gray-400">
                                             {kstYmd(t.date).slice(2).replace(/-/g, '.')}
                                           </span>
@@ -412,6 +470,7 @@ export default function AssetsPage() {
                                           <span className={`shrink-0 tabular-nums ${sign === '+' ? 'text-blue-600 dark:text-blue-400' : 'text-red-500 dark:text-red-400'}`}>
                                             {sign}{won(t.amount)}
                                           </span>
+                                          </button>
                                         </li>
                                       );
                                     })}
@@ -445,6 +504,13 @@ export default function AssetsPage() {
         onClose={() => setAddFor(null)}
         onSubmit={handleAddSubmit}
         defaultAsset={addFor ?? undefined}
+      />
+      <TransactionForm
+        isOpen={editing !== null}
+        onClose={() => setEditing(null)}
+        onSubmit={handleEditSubmit}
+        editing={editing}
+        onDelete={handleEditDelete}
       />
 
       {payCard && userId && (
