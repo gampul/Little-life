@@ -6,6 +6,7 @@ import { useTheme } from 'next-themes';
 import { getSupabase } from '../../lib/supabase';
 import { useAuth } from '../components/AuthProvider';
 import { CategoryManager } from '../assets/components/CategoryManager';
+import { CategoryRenameSheet } from '../ledger/components/CategoryRenameSheet';
 import { APP_CONTENT_CONTAINER } from '../components/container';
 import SubItemsEditor from '../components/SubItemsEditor';
 import { normalizeSubItems, type RoutineSubItem, type RoutineType } from '../../lib/routineSubItems';
@@ -454,6 +455,7 @@ export default function SettingsPage() {
   const [savingById, setSavingById] = useState<Record<string, boolean>>({});
   const [isRoutineSectionExpanded, setIsRoutineSectionExpanded] = useState(false);
   const [showCategoryManager, setShowCategoryManager] = useState(false);
+  const [showTxCategories, setShowTxCategories] = useState(false);
   const [assetNames, setAssetNames] = useState<string[]>([]);
   const [assetBalances, setAssetBalances] = useState<{ asset_name: string; balance: number }[]>([]);
   const [iconPickerFor, setIconPickerFor] = useState<string | null>(null);
@@ -1091,6 +1093,22 @@ export default function SettingsPage() {
             </p>
           </div>
 
+          {/* 수입·지출 분류 이름 관리 */}
+          <div className="mb-4 sm:mb-6 pb-4 sm:pb-6 border-b border-gray-200 dark:border-gray-700">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base sm:text-lg font-semibold text-gray-900 dark:text-white whitespace-nowrap">수입·지출 분류</h3>
+              <button
+                onClick={() => setShowTxCategories(true)}
+                className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+              >
+                관리
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              분류와 세부 분류의 이름을 고치거나 두 분류를 합칠 수 있습니다.
+            </p>
+          </div>
+
           {/* 카드 결제 알림 연동 (MacroDroid → 가계부 대기 목록) */}
           <CardIngestSettings />
 
@@ -1209,6 +1227,8 @@ export default function SettingsPage() {
         </div>
       </div>
       
+
+      <CategoryRenameSheet isOpen={showTxCategories} onClose={() => setShowTxCategories(false)} />
 
       {/* 카테고리 관리 모달 */}
       {userId && (

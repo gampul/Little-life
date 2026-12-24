@@ -20,6 +20,15 @@ export interface AssetMapping {
   is_hidden?: boolean | null;
   /** 그룹 안에서의 순서 (작을수록 위). 정하지 않았으면 null */
   sort_order?: number | null;
+  /** 계좌 메모 */
+  memo?: string | null;
+  /** 합계 반영 여부 (false 면 자산·부채·순자산 합계에서 제외). 정하지 않았으면 반영 */
+  include_in_total?: boolean | null;
+}
+
+/** 합계에서 뺀 계좌 이름 모음 — 자산 화면·통계·AI 가 같은 규칙을 씀 */
+export function excludedFromTotal(mappings: AssetMapping[]): Set<string> {
+  return new Set(mappings.filter((m) => m.include_in_total === false).map((m) => m.asset_name));
 }
 
 /** 0원 숨기기 — 기기별로 기억 (localStorage) */

@@ -7,7 +7,7 @@
  *  - 날짜는 모두 한국 시간(KST) 기준
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../app/assets/assetGroups';
+import { excludedFromTotal, makeGroupResolver, type AssetCategory, type AssetMapping } from '../app/assets/assetGroups';
 import { addDays, kstDate } from './aiInsights';
 
 const PAGE = 1000;
@@ -331,10 +331,12 @@ export async function loadBalanceBook(supabase: SupabaseClient, userId: string):
   const [rows, catRes, mapRes] = await Promise.all([
     fetchRange(supabase, userId, null, null, 'date, transaction_type, amount, asset, transfer_asset') as Promise<BalRow[]>,
     supabase.from('asset_categories').select('id, name, type, sort_order').eq('user_id', userId).order('sort_order'),
-    supabase.from('asset_category_mappings').select('asset_name, category_id').eq('user_id', userId),
+    supabase.from('asset_category_mappings').select('asset_name, category_id, include_in_total').eq('user_id', userId),
   ]);
   const timed = rows.map((r) => ({ ms: Date.parse(r.date), r }));
   const { groupOf } = makeGroupResolver((catRes.data ?? []) as AssetCategory[], (mapRes.data ?? []) as AssetMapping[]);
+  // 합계에서 뺀 계좌는 순자산·자산 구성에서도 뺌 (자산 화면과 같은 기준)
+  const excluded = excludedFromTotal((mapRes.data ?? []) as AssetMapping[]);
 
   const balancesAt = (date: string): Map<string, number> => {
     const until = Date.parse(dayStartIso(addDays(date, 1)));
@@ -353,6 +355,7 @@ export async function loadBalanceBook(supabase: SupabaseClient, userId: string):
         add(r.transfer_asset, amt);
       }
     }
+    for (const name of excluded) map.delete(name);
     return map;
   };
   const totals = (date: string, bal: Map<string, number>): BalancePoint => {
