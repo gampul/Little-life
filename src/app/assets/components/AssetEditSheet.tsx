@@ -25,7 +25,7 @@ function parseAmount(text: string): number | null {
 }
 
 /**
- * 계좌 편집 — 이름 · 메모 · 금액(잔액) · 합계 반영 · 숨기기.
+ * 계좌 편집 — 이름 · 자산명 · 은행명 · 계좌번호 · 메모 · 금액(잔액) · 합계 반영 · 숨기기.
  * - 이름: 이 계좌의 모든 거래(출금·입금)에 한 번에 반영 (rename_asset)
  * - 금액: 입력한 잔액과의 차액만큼 '잔액수정' 거래 1건을 지금 시각으로 등록 (지우면 되돌아감)
  * - 합계 반영을 끄면 자산 화면·통계·AI 의 자산/부채/순자산에서 빠짐
@@ -34,6 +34,9 @@ export function AssetEditSheet({ asset, mapping, otherNames, userId, onClose, on
   const supabase = getSupabase();
   const [name, setName] = useState(asset.asset_name);
   const [memo, setMemo] = useState(mapping?.memo ?? '');
+  const [productName, setProductName] = useState(mapping?.product_name ?? '');
+  const [bankName, setBankName] = useState(mapping?.bank_name ?? '');
+  const [accountNumber, setAccountNumber] = useState(mapping?.account_number ?? '');
   const [balanceText, setBalanceText] = useState(String(Math.round(asset.balance)));
   const [includeInTotal, setIncludeInTotal] = useState(mapping?.include_in_total !== false);
   const [hidden, setHidden] = useState(!!mapping?.is_hidden);
@@ -47,6 +50,9 @@ export function AssetEditSheet({ asset, mapping, otherNames, userId, onClose, on
   const nameTaken = nameChanged && otherNames.includes(newName);
   const settingsChanged =
     (memo.trim() || null) !== (mapping?.memo?.trim() || null) ||
+    (productName.trim() || null) !== (mapping?.product_name?.trim() || null) ||
+    (bankName.trim() || null) !== (mapping?.bank_name?.trim() || null) ||
+    (accountNumber.trim() || null) !== (mapping?.account_number?.trim() || null) ||
     includeInTotal !== (mapping?.include_in_total !== false) ||
     hidden !== !!mapping?.is_hidden;
   const dirty = nameChanged || settingsChanged || diff !== 0;
@@ -84,15 +90,24 @@ export function AssetEditSheet({ asset, mapping, otherNames, userId, onClose, on
       changed = true;
     }
 
-    // 2) 메모 · 합계 반영 · 숨기기
+    // 2) 자산명 · 은행명 · 계좌번호 · 메모 · 합계 반영 · 숨기기
     if (settingsChanged) {
       const { error: e } = await supabase
         .from('asset_category_mappings')
         .upsert(
-          { user_id: userId, asset_name: currentName, memo: memo.trim() || null, include_in_total: includeInTotal, is_hidden: hidden },
+          {
+            user_id: userId,
+            asset_name: currentName,
+            product_name: productName.trim() || null,
+            bank_name: bankName.trim() || null,
+            account_number: accountNumber.trim() || null,
+            memo: memo.trim() || null,
+            include_in_total: includeInTotal,
+            is_hidden: hidden,
+          },
           { onConflict: 'user_id,asset_name' }
         );
-      if (e) return fail('메모·합계 반영 설정을 저장하지 못했어요.');
+      if (e) return fail('자산명·은행명·계좌번호·메모·합계 반영 설정을 저장하지 못했어요.');
       changed = true;
     }
 
@@ -168,6 +183,47 @@ export function AssetEditSheet({ asset, mapping, otherNames, userId, onClose, on
           </div>
 
           <div>
+            <label className={label} htmlFor="asset-edit-product">자산명</label>
+            <input
+              id="asset-edit-product"
+              value={productName}
+              onChange={(e) => setProductName(e.target.value)}
+              maxLength={80}
+              placeholder="상품·종목 이름 (예: 주거래 우대 통장)"
+              autoComplete="off"
+              className={field}
+            />
+          </div>
+
+          <div className="grid grid-cols-5 gap-2">
+            <div className="col-span-2">
+              <label className={label} htmlFor="asset-edit-bank">은행명</label>
+              <input
+                id="asset-edit-bank"
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                maxLength={30}
+                placeholder="우리은행"
+                autoComplete="off"
+                className={field}
+              />
+            </div>
+            <div className="col-span-3">
+              <label className={label} htmlFor="asset-edit-account">계좌번호</label>
+              <input
+                id="asset-edit-account"
+                value={accountNumber}
+                onChange={(e) => setAccountNumber(e.target.value)}
+                maxLength={40}
+                inputMode="text"
+                placeholder="1002-000-000000"
+                autoComplete="off"
+                className={`${field} tabular-nums`}
+              />
+            </div>
+          </div>
+
+          <div>
             <label className={label} htmlFor="asset-edit-memo">메모</label>
             <textarea
               id="asset-edit-memo"
@@ -175,7 +231,7 @@ export function AssetEditSheet({ asset, mapping, otherNames, userId, onClose, on
               onChange={(e) => setMemo(e.target.value)}
               rows={2}
               maxLength={300}
-              placeholder="계좌번호 뒷자리, 용도, 만기일 등"
+              placeholder="용도, 만기일 등"
               className={`${field} resize-none`}
             />
           </div>

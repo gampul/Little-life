@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAssets, financeKeys, invalidateFinance } from '../../lib/financeQueries';
-import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight, IconPencil, IconPlus } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight, IconCopy, IconPencil, IconPlus } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { getSupabase } from '../../lib/supabase';
@@ -94,11 +94,31 @@ export default function AssetsPage() {
   // 숨긴 계좌·0원 계좌는 목록에서만 빠지고 그룹 합계·상단 합계에는 그대로 들어감
   // 합계 반영을 끈 계좌는 반대로 목록에는 보이고 그룹 합계·상단 합계에서 빠짐
   const excluded = useMemo(() => excludedFromTotal(mappings), [mappings]);
+  // 계좌 이름 아래 한 줄: 자산명 · 은행명 · 메모 (계좌번호는 펼쳤을 때만 보임)
   const memoByName = useMemo(() => {
     const m = new Map<string, string>();
-    for (const x of mappings) if (x.memo && x.memo.trim()) m.set(x.asset_name, x.memo.trim());
+    for (const x of mappings) {
+      const line = [x.product_name?.trim(), x.bank_name?.trim(), x.memo?.trim()].filter(Boolean).join(' · ');
+      if (line) m.set(x.asset_name, line);
+    }
     return m;
   }, [mappings]);
+  const accountByName = useMemo(() => {
+    const m = new Map<string, { bank: string; number: string }>();
+    for (const x of mappings) {
+      const number = x.account_number?.trim();
+      if (number) m.set(x.asset_name, { bank: x.bank_name?.trim() ?? '', number });
+    }
+    return m;
+  }, [mappings]);
+  const [copied, setCopied] = useState<string | null>(null);
+  const copyAccount = async (name: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(name);
+      setTimeout(() => setCopied((c) => (c === name ? null : c)), 1500);
+    } catch {}
+  };
   const groups = useMemo(() => {
     const { groupOf } = makeGroupResolver(categories, mappings);
     const hiddenNames = hiddenAssetNames(mappings);
@@ -401,6 +421,24 @@ export default function AssetsPage() {
                           </button>
                           {open && (
                             <div className="mb-1 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
+                              {accountByName.has(a.asset_name) && (() => {
+                                const acc = accountByName.get(a.asset_name)!;
+                                const text = [acc.bank, acc.number].filter(Boolean).join(' ');
+                                return (
+                                  <div className="mb-1.5 flex items-center gap-2 border-b border-gray-200 pb-1.5 text-[12.5px] dark:border-gray-700">
+                                    <span className="min-w-0 flex-1 truncate tabular-nums text-gray-700 dark:text-gray-200">{text}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyAccount(a.asset_name, text)}
+                                      className="flex h-7 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-[11.5px] text-gray-500 dark:text-gray-400"
+                                      aria-label={`${a.asset_name} 계좌번호 복사`}
+                                    >
+                                      <IconCopy size={13} stroke={1.8} aria-hidden="true" />
+                                      {copied === a.asset_name ? '복사됨' : '복사'}
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                               {/* 연도 이동 + 이 계좌로 거래 등록 */}
                               <div className="relative flex items-center justify-center gap-1 pb-1">
                                 <button

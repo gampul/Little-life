@@ -22,6 +22,12 @@ export interface AssetMapping {
   sort_order?: number | null;
   /** 계좌 메모 */
   memo?: string | null;
+  /** 자산명 — 상품·종목 이름 등 (계좌 이름과 별개의 참고 정보) */
+  product_name?: string | null;
+  /** 은행·증권사·카드사 이름 */
+  bank_name?: string | null;
+  /** 계좌번호 */
+  account_number?: string | null;
   /** 합계 반영 여부 (false 면 자산·부채·순자산 합계에서 제외). 정하지 않았으면 반영 */
   include_in_total?: boolean | null;
 }
