@@ -123,7 +123,7 @@ export async function fetchStatsYear(userId: string, year: number | null): Promi
 export interface AssetsData {
   balances: { asset_name: string; balance: number; is_debt: boolean }[];
   categories: { id: string; name: string; type: 'asset' | 'debt'; sort_order: number }[];
-  mappings: { asset_name: string; category_id: string | null; is_hidden?: boolean | null; sort_order?: number | null; memo?: string | null; include_in_total?: boolean | null }[];
+  mappings: { asset_name: string; category_id: string | null; is_hidden?: boolean | null; sort_order?: number | null; memo?: string | null; include_in_total?: boolean | null; product_name?: string | null; bank_name?: string | null; account_number?: string | null }[];
 }
 
 /** 자산 화면 — 잔액·자산 그룹·매핑 */
@@ -132,7 +132,7 @@ export async function fetchAssets(userId: string): Promise<AssetsData> {
   const [balRes, catRes, mapRes] = await Promise.all([
     supabase.rpc('get_asset_balances', { p_user_id: userId }),
     supabase.from('asset_categories').select('id, name, type, sort_order').eq('user_id', userId).order('sort_order'),
-    supabase.from('asset_category_mappings').select('asset_name, category_id, is_hidden, sort_order, memo, include_in_total').eq('user_id', userId),
+    supabase.from('asset_category_mappings').select('asset_name, category_id, is_hidden, sort_order, memo, include_in_total, product_name, bank_name, account_number').eq('user_id', userId),
   ]);
   if (balRes.error) throw balRes.error;
   return {
