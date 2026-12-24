@@ -153,7 +153,8 @@ export interface MemoEditorProps {
 function ToolbarDivider() {
   return (
     <div
-      className="w-px h-6 mx-1.5 flex-shrink-0 bg-gray-200 dark:bg-gray-700 self-center"
+      // 버튼을 격자에 빈틈없이 놓으므로 구분선은 그리지 않음 (묶음 구분은 role="group" 으로 유지)
+      className="hidden"
       aria-hidden
     />
   );
@@ -161,14 +162,15 @@ function ToolbarDivider() {
 
 function ToolbarGroup({ children, label }: { children: ReactNode; label: string }) {
   return (
-    <div className="flex items-center gap-0.5 flex-shrink-0" role="group" aria-label={label}>
+    // 묶음 상자를 없애고(contents) 버튼이 바로 격자에 놓이게 함
+    <div className="contents" role="group" aria-label={label}>
       {children}
     </div>
   );
 }
 
 function toolBtnClass(active: boolean) {
-  return `flex-shrink-0 w-10 h-10 flex items-center justify-center rounded-lg text-sm font-medium transition-colors ${
+  return `w-full h-10 flex items-center justify-center rounded-lg text-sm font-medium transition-colors ${
     active
       ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 ring-1 ring-blue-200 dark:ring-blue-800'
       : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
@@ -606,6 +608,8 @@ export default function MemoEditor({
         {/* N년 전 오늘 쓴 글 — 작성일자 기준, 본문 바로 아래에 북마크 카드 모양으로 */}
         <OnThisDay date={createdDate} excludeId={contentKey && contentKey !== 'new' ? contentKey : null} />
       </div>
+      {/* 모바일은 툴바가 두 줄이라 하단 바가 한 줄만큼 더 높음 */}
+      <div className="h-11 md:hidden" aria-hidden />
       {/* 팔레트가 열리면 하단 바가 높아지므로 본문 끝이 가려지지 않게 여백 추가 */}
       {paletteOpen && <div className="h-20" aria-hidden />}
 
@@ -690,9 +694,9 @@ export default function MemoEditor({
               </div>
             );
           })()}
-          {/* 서식 툴바 (가로 스크롤) */}
+          {/* 서식 툴바 — 좌우 스크롤 없이 한 화면에 모두. 모바일: 8칸 × 2줄, 넓은 화면: 16칸 한 줄 */}
           <div
-            className="flex items-center gap-0 overflow-x-auto scrollbar-hide px-2 pt-1.5 pb-1"
+            className="grid grid-cols-8 gap-0.5 px-2 pt-1.5 pb-1 md:grid-cols-[repeat(16,minmax(0,1fr))]"
             style={{ touchAction: 'manipulation' }}
           >
             <ToolbarGroup label="실행 취소">
