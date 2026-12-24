@@ -16,7 +16,7 @@ interface UsageRow {
   transaction_type: string;
 }
 
-type PickerKind = 'asset' | 'transfer' | 'category';
+type PickerKind = 'asset' | 'transfer' | 'category' | 'sms';
 
 interface TransactionFormProps {
   isOpen: boolean;
@@ -303,6 +303,29 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
     });
   }, [isOpen, editing, assetOptions, categoryOptions]);
 
+  /** 메모에 글을 넣는다 — 비어 있으면 그대로, 내용이 있으면 뒤에 이어 붙임. 줄바꿈은 공백으로(메모는 한 줄로 저장) */
+  const addToMemo = (text: string) => {
+    const clean = text.replace(/\s*\n+\s*/g, ' ').trim();
+    if (!clean) return false;
+    setFormData((prev) => ({ ...prev, memo: prev.memo?.trim() ? `${prev.memo.trim()} · ${clean}` : clean }));
+    return true;
+  };
+  const [memoNotice, setMemoNotice] = useState('');
+  const flashMemoNotice = (text: string) => {
+    setMemoNotice(text);
+    setTimeout(() => setMemoNotice((cur) => (cur === text ? '' : cur)), 4000);
+  };
+  /** 다른 앱에서 복사해 둔 문자를 메모에 붙여넣기 */
+  const pasteClipboardToMemo = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!addToMemo(text)) flashMemoNotice('복사해 둔 글이 없어요. 문자 앱에서 내용을 길게 눌러 복사한 뒤 다시 눌러 주세요.');
+    } catch {
+      flashMemoNotice('붙여넣기 권한이 없어요. 메모 칸을 길게 눌러 붙여넣어 주세요.');
+      memoRef.current?.focus();
+    }
+  };
+
   // 메모 칸 높이를 내용에 맞춤 (열 때, 내용이 바뀔 때, 선택판을 닫아 다시 보일 때)
   useEffect(() => {
     const el = memoRef.current;
@@ -433,63 +456,61 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             </div>
           </div>
 
-          {/* 금액 */}
-          <div className="mb-3">
-            <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
-              금액
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                value={formData.amount || ''}
-                onChange={(e) => setFormData({ ...formData, amount: parseInt(e.target.value) || 0 })}
-                placeholder="0"
-                className="flex-1 px-3 py-2.5 text-base bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              <span className="text-base text-gray-500 dark:text-gray-400">원</span>
-            </div>
-          </div>
-
-          {/* 날짜 */}
-          <div className="mb-3">
-            <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
-              날짜
-            </label>
-            <input
-              type="date"
-              value={formData.date}
-              onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-              className="w-full px-3 py-2.5 text-base bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          {/* 자산 */}
-          <div className="mb-3">
-            <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
-              {isTransfer ? '출금 자산' : '자산'}
-            </label>
-            <PickerField
-              loading={isLoadingAssets}
-              value={formData.asset}
-              placeholder="자산 선택"
-              onClick={() => setPicker('asset')}
-            />
-          </div>
-
-          {/* 이체 대상 자산 (자산이체일 때만) */}
-          {isTransfer && (
-            <div className="mb-3">
-              <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
-                입금 자산
+          {/* 금액 · 날짜 — 한 줄 */}
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <label htmlFor="tx-amount" className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
+                금액
               </label>
-              <PickerField value={formData.transfer_asset || ''} placeholder="선택하세요" onClick={() => setPicker('transfer')} />
+              <div className="relative">
+                <input
+                  id="tx-amount"
+                  type="number"
+                  inputMode="numeric"
+                  value={formData.amount || ''}
+                  onChange={(e) => setFormData({ ...formData, amount: parseInt(e.target.value) || 0 })}
+                  placeholder="0"
+                  className="w-full min-w-0 pl-3 pr-8 py-2.5 text-base text-right tabular-nums bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-base text-gray-500 dark:text-gray-400">원</span>
+              </div>
             </div>
-          )}
+            <div className="min-w-0">
+              <label htmlFor="tx-date" className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
+                날짜
+              </label>
+              <input
+                id="tx-date"
+                type="date"
+                value={formData.date}
+                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                className="w-full min-w-0 px-2 py-2.5 text-base bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
 
-          {/* 분류 (자산이체가 아닐 때만) */}
-          {!isTransfer && (
-            <>
-              <div className="mb-3">
+          {/* 자산 · 분류 — 한 줄 (자산이체면 출금 자산 · 입금 자산) */}
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
+                {isTransfer ? '출금 자산' : '자산'}
+              </label>
+              <PickerField
+                loading={isLoadingAssets}
+                value={formData.asset}
+                placeholder="자산 선택"
+                onClick={() => setPicker('asset')}
+              />
+            </div>
+            {isTransfer ? (
+              <div className="min-w-0">
+                <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
+                  입금 자산
+                </label>
+                <PickerField value={formData.transfer_asset || ''} placeholder="선택하세요" onClick={() => setPicker('transfer')} />
+              </div>
+            ) : (
+              <div className="min-w-0">
                 <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">분류</label>
                 <PickerField
                   loading={isLoadingCategories}
@@ -498,18 +519,36 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
                   onClick={() => setPicker('category')}
                 />
               </div>
-            </>
-          )}
+            )}
+          </div>
 
           {/* 메모 */}
           <div className="mb-4">
-            <label className="text-sm text-gray-700 dark:text-gray-300 mb-1 block">
-              메모 (선택)
-            </label>
+            <div className="mb-1 flex items-center gap-1.5">
+              <label htmlFor="tx-memo" className="mr-auto text-sm text-gray-700 dark:text-gray-300">
+                메모 (선택)
+              </label>
+              {/* 받은 문자(카드·배당 알림) 전체 내용을 메모에 넣기 */}
+              <button
+                type="button"
+                onClick={() => setPicker('sms')}
+                className="h-8 rounded-lg bg-gray-100 px-2.5 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+              >
+                받은 문자 넣기
+              </button>
+              <button
+                type="button"
+                onClick={pasteClipboardToMemo}
+                className="h-8 rounded-lg bg-gray-100 px-2.5 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+              >
+                붙여넣기
+              </button>
+            </div>
             {/* 긴 메모도 잘리지 않게 내용에 맞춰 여러 줄로 늘어남. 줄바꿈은 넣지 않음(목록에서는 한 줄로 보이므로) */}
             <textarea
+              id="tx-memo"
               ref={memoRef}
-              rows={1}
+              rows={4}
               value={formData.memo || ''}
               onChange={(e) => setFormData({ ...formData, memo: e.target.value.replace(/\s*\n+\s*/g, ' ') })}
               onKeyDown={(e) => {
@@ -520,9 +559,11 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
                 }
               }}
               placeholder="메모를 입력하세요"
-              className="block w-full resize-none overflow-hidden break-words px-3 py-2.5 text-base leading-snug bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
+              className="block w-full min-h-[112px] resize-none overflow-hidden break-words px-3 py-2.5 text-base leading-snug bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+
+          {memoNotice && <p className="-mt-2 mb-3 text-[12px] text-gray-500 dark:text-gray-400">{memoNotice}</p>}
 
           {/* 에러 메시지 */}
           {error && (
@@ -563,14 +604,22 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
           <div className="absolute inset-0 z-10 flex flex-col rounded-t-2xl bg-white dark:bg-gray-800">
             <div className="flex items-center justify-between px-4 pt-3 pb-2">
               <p className="text-[15px] font-bold text-gray-900 dark:text-white">
-                {picker === 'asset' ? (isTransfer ? '출금 자산' : '자산') : picker === 'transfer' ? '입금 자산' : '분류'}
+                {picker === 'sms' ? '받은 문자' : picker === 'asset' ? (isTransfer ? '출금 자산' : '자산') : picker === 'transfer' ? '입금 자산' : '분류'}
               </p>
               <button type="button" onClick={() => setPicker(null)} aria-label="닫기" className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-700">
                 <IconX size={16} />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-              {picker !== 'category' ? (
+              {picker === 'sms' ? (
+                <ReceivedSmsList
+                  userId={authUser?.id ?? null}
+                  onPick={(text) => {
+                    addToMemo(text);
+                    setPicker(null);
+                  }}
+                />
+              ) : picker !== 'category' ? (
                 <AssetPickerList
                   key={picker}
                   options={assetOptions.filter((o) => picker !== 'transfer' || o.name !== formData.asset)}
@@ -654,6 +703,86 @@ function PickerField({ value, placeholder, onClick, loading }: { value: string; 
       <span className={`min-w-0 truncate ${value ? 'text-gray-900 dark:text-white' : 'text-gray-400'}`}>{loading ? '로딩 중...' : value || placeholder}</span>
       <IconChevronDown size={16} className="shrink-0 text-gray-400" />
     </button>
+  );
+}
+
+interface ReceivedSms {
+  id: string;
+  raw_sms: string | null;
+  sender: string | null;
+  amount: number | null;
+  status: string | null;
+  created_at: string;
+}
+
+/** 받은 문자 목록 — 카드·배당 알림으로 들어온 문자(확인 대기 목록에 쌓인 것) 중에서 골라 전체 내용을 메모에 넣는다 */
+function ReceivedSmsList({ userId, onPick }: { userId: string | null; onPick: (text: string) => void }) {
+  const [rows, setRows] = useState<ReceivedSms[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase || !userId) return;
+    let alive = true;
+    (async () => {
+      const { data, error } = await supabase
+        .from('pending_transactions')
+        .select('id, raw_sms, sender, amount, status, created_at')
+        .eq('user_id', userId)
+        .not('raw_sms', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (!alive) return;
+      if (error) setFailed(true);
+      setRows(((data ?? []) as ReceivedSms[]).filter((r) => (r.raw_sms ?? '').trim()));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
+
+  if (rows === null) return <p className="py-10 text-center text-sm text-gray-400">불러오는 중…</p>;
+  if (failed) return <p className="py-10 text-center text-sm text-gray-400">받은 문자를 불러오지 못했어요.</p>;
+  if (rows.length === 0) {
+    return (
+      <p className="py-10 text-center text-sm leading-relaxed text-gray-400">
+        받은 문자가 없어요.
+        <br />
+        설정 &gt; 카드 알림 연동을 해 두면 카드·배당 문자가 여기에 모여요.
+      </p>
+    );
+  }
+
+  const when = (iso: string) => {
+    const d = new Date(new Date(iso).getTime() + 9 * 3600000);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  const STATUS: Record<string, string> = { pending: '확인 대기', confirmed: '등록함', dismissed: '지움' };
+
+  return (
+    <>
+      <p className="px-1 pb-2 text-[12px] text-gray-500 dark:text-gray-400">누르면 문자 전체 내용이 메모에 들어가요. 최근 30건.</p>
+      <ul className="space-y-1.5">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <button
+              type="button"
+              onClick={() => onPick(r.raw_sms ?? '')}
+              className="block w-full rounded-xl bg-gray-50 px-3 py-2.5 text-left dark:bg-gray-700/60"
+            >
+              <span className="flex items-center gap-2 text-[11.5px] text-gray-500 dark:text-gray-400">
+                <span className="tabular-nums">{when(r.created_at)}</span>
+                {r.sender && <span className="min-w-0 truncate">{r.sender}</span>}
+                {r.status && STATUS[r.status] && <span className="ml-auto shrink-0">{STATUS[r.status]}</span>}
+              </span>
+              <span className="mt-0.5 block whitespace-pre-wrap break-words text-[13px] leading-snug text-gray-800 line-clamp-4 dark:text-gray-100">
+                {(r.raw_sms ?? '').trim()}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
