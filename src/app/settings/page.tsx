@@ -455,6 +455,7 @@ export default function SettingsPage() {
   const [isRoutineSectionExpanded, setIsRoutineSectionExpanded] = useState(false);
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [assetNames, setAssetNames] = useState<string[]>([]);
+  const [assetBalances, setAssetBalances] = useState<{ asset_name: string; balance: number }[]>([]);
   const [iconPickerFor, setIconPickerFor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -558,6 +559,7 @@ export default function SettingsPage() {
       });
       if (!error && data) {
         setAssetNames(data.map((item: { asset_name: string }) => item.asset_name));
+        setAssetBalances(data.map((item: { asset_name: string; balance: number | string }) => ({ asset_name: item.asset_name, balance: Number(item.balance) || 0 })));
       }
     } catch (err) {
       console.log('자산 이름 로드 오류:', err);
@@ -1085,7 +1087,7 @@ export default function SettingsPage() {
               </button>
             </div>
             <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-              자산과 부채를 카테고리별로 그룹화하여 관리할 수 있습니다.
+              자산 그룹과 순서, 계좌별 순서·숨기기를 정할 수 있습니다.
             </p>
           </div>
 
@@ -1215,6 +1217,7 @@ export default function SettingsPage() {
           onClose={() => setShowCategoryManager(false)}
           userId={userId}
           assetNames={assetNames}
+          balances={assetBalances}
           onUpdate={loadAssetNames}
         />
       )}

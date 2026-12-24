@@ -16,6 +16,35 @@ export interface AssetCategory {
 export interface AssetMapping {
   asset_name: string;
   category_id: string | null;
+  /** 자산 화면 목록에서 숨김 (합계에는 그대로 포함) */
+  is_hidden?: boolean | null;
+  /** 그룹 안에서의 순서 (작을수록 위). 정하지 않았으면 null */
+  sort_order?: number | null;
+}
+
+/** 0원 숨기기 — 기기별로 기억 (localStorage) */
+export const HIDE_ZERO_KEY = 'little-life:assets-hide-zero';
+
+/** 숨긴 계좌 이름 모음 */
+export function hiddenAssetNames(mappings: AssetMapping[]): Set<string> {
+  return new Set(mappings.filter((m) => m.is_hidden).map((m) => m.asset_name));
+}
+
+/**
+ * 그룹 안 계좌 순서 — 순서를 정한 계좌가 먼저(정한 순서대로), 나머지는 금액이 큰 순.
+ * 자산 화면과 자산 설정이 같은 규칙을 쓰도록 한곳에 둠.
+ */
+export function makeAssetSorter(mappings: AssetMapping[]) {
+  const orderByName = new Map<string, number>();
+  for (const m of mappings) if (typeof m.sort_order === 'number') orderByName.set(m.asset_name, m.sort_order);
+  return (a: { asset_name: string; balance: number }, b: { asset_name: string; balance: number }) => {
+    const oa = orderByName.get(a.asset_name);
+    const ob = orderByName.get(b.asset_name);
+    if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+    if (oa !== undefined && ob === undefined) return -1;
+    if (oa === undefined && ob !== undefined) return 1;
+    return Math.abs(b.balance) - Math.abs(a.balance) || a.asset_name.localeCompare(b.asset_name, 'ko');
+  };
 }
 
 /** 그룹 설정이 없는 계좌는 이름으로 자동 분류 */

@@ -10,7 +10,7 @@ import { getSupabase } from '../../lib/supabase';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { CategoryManager } from './components/CategoryManager';
 import { CardPaymentSheet } from './components/CardPaymentSheet';
-import { CARD_PAYMENT_DAY, isCardAccount, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
+import { CARD_PAYMENT_DAY, HIDE_ZERO_KEY, hiddenAssetNames, isCardAccount, makeAssetSorter, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
 import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
 import { TransactionForm, kstDateString, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
 
@@ -24,6 +24,8 @@ interface Group {
   order: number;
   items: AssetBalance[];
   total: number;
+  /** 숨긴 계좌 수 (합계에는 포함) */
+  hidden: number;
 }
 
 interface AssetTx {
@@ -64,7 +66,7 @@ export default function AssetsPage() {
   const [payCard, setPayCard] = useState<AssetBalance | null>(null);
 
   useEffect(() => {
-    try { setHideZero(localStorage.getItem('little-life:assets-hide-zero') === '1'); } catch {}
+    try { setHideZero(localStorage.getItem(HIDE_ZERO_KEY) === '1'); } catch {}
   }, []);
 
   // 잔액·그룹 — React Query 캐시 (다시 열면 바로 표시, 오래됐으면 뒤에서 새로 받음)
@@ -86,22 +88,29 @@ export default function AssetsPage() {
   }, [queryClient, userId]);
 
   // 그룹 — 직접 정한 순서대로 (순서를 정하지 않은 자동 그룹은 그 뒤). 자산·부채 구분 없이 한 목록
+  // 숨긴 계좌·0원 계좌는 목록에서만 빠지고 그룹 합계·상단 합계에는 그대로 들어감
   const groups = useMemo(() => {
     const { groupOf } = makeGroupResolver(categories, mappings);
+    const hiddenNames = hiddenAssetNames(mappings);
     const map = new Map<string, Group>();
     for (const a of balances) {
-      if (hideZero && a.balance === 0) continue;
       const g = groupOf(a.asset_name);
-      const cur = map.get(g.key) ?? { key: g.key, name: g.name, icon: g.icon, order: g.order, items: [], total: 0 };
-      cur.items.push(a);
+      const cur = map.get(g.key) ?? { key: g.key, name: g.name, icon: g.icon, order: g.order, items: [], total: 0, hidden: 0 };
       cur.total += a.balance;
+      if (hiddenNames.has(a.asset_name)) cur.hidden += 1;
+      else if (!(hideZero && a.balance === 0)) cur.items.push(a);
       map.set(g.key, cur);
     }
-    const list = [...map.values()];
-    list.forEach((g) => g.items.sort((x, y) => Math.abs(y.balance) - Math.abs(x.balance)));
+    const sorter = makeAssetSorter(mappings);
+    const list = [...map.values()].filter((g) => g.items.length > 0);
+    list.forEach((g) => g.items.sort(sorter));
     list.sort((x, y) => x.order - y.order || x.name.localeCompare(y.name, 'ko'));
     return list;
   }, [balances, categories, mappings, hideZero]);
+  const hiddenCount = useMemo(() => {
+    const names = hiddenAssetNames(mappings);
+    return balances.filter((a) => names.has(a.asset_name)).length;
+  }, [balances, mappings]);
 
   // 신용카드 — 쓴 돈은 카드 계좌에 마이너스로 쌓이고(갚을 돈), 결제일에 통장에서 카드로 한 번에 이체
   const cards = useMemo(() => balances.filter((a) => isCardAccount(a.asset_name) && a.balance < 0), [balances]);
@@ -279,22 +288,10 @@ export default function AssetsPage() {
               <div className="ml-auto flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    const v = !hideZero;
-                    setHideZero(v);
-                    try { localStorage.setItem('little-life:assets-hide-zero', v ? '1' : '0'); } catch {}
-                  }}
-                  className={`rounded-lg px-2 py-1.5 text-xs font-medium ${hideZero ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900' : 'text-gray-500 dark:text-gray-400'}`}
-                  aria-pressed={hideZero}
-                >
-                  0원 숨기기
-                </button>
-                <button
-                  type="button"
                   onClick={() => setShowGroups(true)}
                   className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 dark:text-gray-300"
-                  aria-label="자산 그룹 설정"
-                  title="자산 그룹 설정"
+                  aria-label="자산 설정"
+                  title="자산 설정"
                 >
                   <IconAdjustmentsHorizontal size={20} stroke={1.8} />
                 </button>
@@ -361,6 +358,7 @@ export default function AssetsPage() {
                       {g.icon && <span className="mr-1">{g.icon}</span>}
                       {g.name}
                       {share !== null && share >= 1 && <span className="ml-0.5 text-gray-500 dark:text-gray-400">({share}%)</span>}
+                      {g.hidden > 0 && <span className="ml-1.5 text-[11px] text-gray-400">숨김 {g.hidden}</span>}
                     </span>
                     <span className={`text-[15px] font-medium tabular-nums ${amountColor(g.total)}`}>{won(g.total)}원</span>
                   </div>
@@ -490,6 +488,14 @@ export default function AssetsPage() {
             })}
             </>
           )}
+          {!isLoading && hiddenCount > 0 && (
+            <p className="mt-3 text-[11px] text-gray-400">
+              숨긴 계좌 {hiddenCount}개는 목록에만 안 보이고 합계에는 들어 있어요.{' '}
+              <button type="button" onClick={() => setShowGroups(true)} className="underline underline-offset-2">
+                숨긴 계좌 관리
+              </button>
+            </p>
+          )}
           {!isLoading && groups.some((g) => g.key.startsWith('auto-')) && (
             <p className="mt-3 text-[11px] text-gray-400">
               그룹을 정하지 않은 계좌는 이름으로 자동 분류했어요. 오른쪽 위 설정 아이콘에서 그룹을 만들고 순서를 바꿀 수 있어요.
@@ -529,6 +535,8 @@ export default function AssetsPage() {
           onClose={() => setShowGroups(false)}
           userId={userId}
           assetNames={balances.map((b) => b.asset_name)}
+          balances={balances}
+          onHideZeroChange={setHideZero}
           onUpdate={load}
         />
       )}
