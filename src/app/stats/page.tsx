@@ -4,14 +4,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAssets, fetchBalanceRows, fetchCategoryHistory, fetchStatsYear, financeKeys, invalidateFinance, type BalanceRow } from '../../lib/financeQueries';
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, Pie, PieChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis, type PieLabelRenderProps } from 'recharts';
-import { IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronLeft, IconChevronRight, IconTags } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { categoryIcon, kstMonthStartIso, kstYmd, toKst, won } from '../ledger/ledgerUtils';
 import { TransactionForm, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
+import { CategoryRenameSheet } from '../ledger/components/CategoryRenameSheet';
 import { getSupabase } from '../../lib/supabase';
-import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
+import { excludedFromTotal, makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
 /** 보는 단위: 한 달 / 한 해 / 전체 누적(첫 기록 ~ 지금) */
 type Mode = 'month' | 'year' | 'all';
@@ -134,7 +135,7 @@ interface BalGroup {
 }
 
 /** until(ISO) 이전 거래만 더한 계좌별 잔액 — 수입 − 지출 − 이체 출금 + 이체 입금 (자산 화면과 같은 계산) */
-function balancesAt(rows: { ms: number; r: BalanceRow }[], untilIso: string): Map<string, number> {
+function balancesAt(rows: { ms: number; r: BalanceRow }[], untilIso: string, excluded?: Set<string>): Map<string, number> {
   const until = new Date(untilIso).getTime();
   const map = new Map<string, number>();
   const add = (name: string | null, v: number) => {
@@ -148,6 +149,8 @@ function balancesAt(rows: { ms: number; r: BalanceRow }[], untilIso: string): Ma
     else if (r.transaction_type === '지출') add(r.asset, -amt);
     else if (r.transaction_type === '자산이체') { add(r.asset, -amt); add(r.transfer_asset, amt); }
   }
+  // 합계에서 뺀 계좌는 자산·부채 통계에서도 뺌 (자산 화면과 같은 기준)
+  if (excluded) for (const name of excluded) map.delete(name);
   return map;
 }
 
@@ -411,6 +414,8 @@ export default function StatsPage() {
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [modeMenu, setModeMenu] = useState(false);
+  // 수입·지출 분류 이름 관리 창
+  const [showCats, setShowCats] = useState(false);
 
   // ── 내역을 눌러 수정 (가계부의 거래 입력 폼) ──
   const queryClient = useQueryClient();
@@ -511,8 +516,9 @@ export default function StatsPage() {
   // 전체 누적은 끝이 없는 기간 → 지금까지의 잔액
   const periodEndIso = mode === 'all' ? '2999-01-01T00:00:00+09:00' : mode === 'year' ? kstMonthStartIso(year + 1, 1) : kstMonthStartIso(year, month + 1);
   const periodStartIso = mode === 'all' ? '1900-01-01T00:00:00+09:00' : mode === 'year' ? kstMonthStartIso(year, 1) : kstMonthStartIso(year, month);
-  const balEnd = useMemo(() => (balRows ? balancesAt(balRows, periodEndIso) : undefined), [balRows, periodEndIso]);
-  const balStart = useMemo(() => (balRows ? balancesAt(balRows, periodStartIso) : undefined), [balRows, periodStartIso]);
+  const excluded = useMemo(() => excludedFromTotal(assetsQ.data?.mappings ?? []), [assetsQ.data]);
+  const balEnd = useMemo(() => (balRows ? balancesAt(balRows, periodEndIso, excluded) : undefined), [balRows, periodEndIso, excluded]);
+  const balStart = useMemo(() => (balRows ? balancesAt(balRows, periodStartIso, excluded) : undefined), [balRows, periodStartIso, excluded]);
   const balTotals = useMemo(() => (balEnd ? { asset: sumPositive(balEnd), debt: sumNegative(balEnd) } : null), [balEnd]);
   const prevTotals = useMemo(() => (balStart ? { asset: sumPositive(balStart), debt: sumNegative(balStart) } : null), [balStart]);
   const balGroups = useMemo(
@@ -522,9 +528,9 @@ export default function StatsPage() {
   // 오늘(지금) 기준 순자산 — 보고 있는 기간과 상관없이 항상 표시
   const nowNet = useMemo(() => {
     if (!balRows) return null;
-    const bal = balancesAt(balRows, new Date(Date.now() + 1).toISOString());
+    const bal = balancesAt(balRows, new Date(Date.now() + 1).toISOString(), excluded);
     return sumPositive(bal) - sumNegative(bal);
-  }, [balRows]);
+  }, [balRows, excluded]);
   const todayLabel = `${now.getUTCFullYear()}년 ${now.getUTCMonth() + 1}월 ${now.getUTCDate()}일`;
   const balError = balQ.error ? (balQ.error instanceof Error ? balQ.error.message : '불러오지 못했습니다.') : null;
 
@@ -551,7 +557,7 @@ export default function StatsPage() {
           }
         }
         if (balRows) {
-          const bal = balancesAt(balRows, kstMonthStartIso(y + 1, 1));
+          const bal = balancesAt(balRows, kstMonthStartIso(y + 1, 1), excluded);
           asset = sumPositive(bal);
           debt = sumNegative(bal);
         }
@@ -570,13 +576,13 @@ export default function StatsPage() {
         }
       }
       if (started && balRows) {
-        const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1));
+        const bal = balancesAt(balRows, kstMonthStartIso(year, m + 1), excluded);
         asset = sumPositive(bal);
         debt = sumNegative(bal);
       }
       return { m, label: `${m}`, income, expense, asset, debt };
     });
-  }, [mode, year, balRows, yearTx]);
+  }, [mode, year, balRows, yearTx, excluded]);
   const hasSeries = series.some((p) => p.income || p.expense || p.asset || p.debt);
   // 한두 달만 유난히 큰 수입·지출(목돈)이 있으면 나머지 달이 바닥에 붙어 안 보임
   // → 보통 달(중앙값의 3배 이하) 기준으로 눈금 상한을 잡고, 넘는 막대는 물결 표시로 잘라 실제 금액을 위에 적음
@@ -660,7 +666,16 @@ export default function StatsPage() {
               <button type="button" onClick={() => step(1)} disabled={mode === 'all'} className="flex h-9 w-8 items-center justify-center text-gray-600 disabled:opacity-25 dark:text-gray-300" aria-label="다음">
                 <IconChevronRight size={20} />
               </button>
-              <div className="relative ml-auto">
+              <button
+                type="button"
+                onClick={() => setShowCats(true)}
+                className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 dark:text-gray-300"
+                aria-label="수입·지출 분류 관리"
+                title="수입·지출 분류 관리"
+              >
+                <IconTags size={20} stroke={1.8} />
+              </button>
+              <div className="relative">
                 <button
                   type="button"
                   onClick={() => setModeMenu((v) => !v)}
@@ -1106,6 +1121,11 @@ export default function StatsPage() {
         onSubmit={handleEditSubmit}
         editing={editing}
         onDelete={handleEditDelete}
+      />
+      <CategoryRenameSheet
+        isOpen={showCats}
+        onClose={() => setShowCats(false)}
+        initialType={kind === 'income' ? '수입' : '지출'}
       />
     </AuthGuard>
   );

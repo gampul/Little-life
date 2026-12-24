@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAssets, financeKeys, invalidateFinance } from '../../lib/financeQueries';
-import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight, IconPlus } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconChevronLeft, IconChevronRight, IconPencil, IconPlus } from '@tabler/icons-react';
 import { AuthGuard } from '../components/AuthGuard';
 import { useAuth } from '../components/AuthProvider';
 import { getSupabase } from '../../lib/supabase';
 import { APP_HORIZONTAL_CONTAINER } from '../components/container';
 import { CategoryManager } from './components/CategoryManager';
 import { CardPaymentSheet } from './components/CardPaymentSheet';
-import { CARD_PAYMENT_DAY, HIDE_ZERO_KEY, hiddenAssetNames, isCardAccount, makeAssetSorter, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
+import { AssetEditSheet } from './components/AssetEditSheet';
+import { CARD_PAYMENT_DAY, HIDE_ZERO_KEY, excludedFromTotal, hiddenAssetNames, isCardAccount, makeAssetSorter, makeGroupResolver, type AssetBalance, type AssetCategory, type AssetMapping } from './assetGroups';
 import { kstMonthStartIso, kstTimeLabel, kstYmd, won } from '../ledger/ledgerUtils';
 import { TransactionForm, kstDateString, type EditableTransaction, type TransactionData } from '../ledger/components/TransactionForm';
 
@@ -64,6 +65,8 @@ export default function AssetsPage() {
   const [addFor, setAddFor] = useState<string | null>(null);
   // 카드 결제 창 (값 = 결제할 카드 계좌)
   const [payCard, setPayCard] = useState<AssetBalance | null>(null);
+  // 계좌 편집 창 (이름·메모·금액·합계 반영)
+  const [editAsset, setEditAsset] = useState<AssetBalance | null>(null);
 
   useEffect(() => {
     try { setHideZero(localStorage.getItem(HIDE_ZERO_KEY) === '1'); } catch {}
@@ -89,6 +92,13 @@ export default function AssetsPage() {
 
   // 그룹 — 직접 정한 순서대로 (순서를 정하지 않은 자동 그룹은 그 뒤). 자산·부채 구분 없이 한 목록
   // 숨긴 계좌·0원 계좌는 목록에서만 빠지고 그룹 합계·상단 합계에는 그대로 들어감
+  // 합계 반영을 끈 계좌는 반대로 목록에는 보이고 그룹 합계·상단 합계에서 빠짐
+  const excluded = useMemo(() => excludedFromTotal(mappings), [mappings]);
+  const memoByName = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const x of mappings) if (x.memo && x.memo.trim()) m.set(x.asset_name, x.memo.trim());
+    return m;
+  }, [mappings]);
   const groups = useMemo(() => {
     const { groupOf } = makeGroupResolver(categories, mappings);
     const hiddenNames = hiddenAssetNames(mappings);
@@ -96,7 +106,7 @@ export default function AssetsPage() {
     for (const a of balances) {
       const g = groupOf(a.asset_name);
       const cur = map.get(g.key) ?? { key: g.key, name: g.name, icon: g.icon, order: g.order, items: [], total: 0, hidden: 0 };
-      cur.total += a.balance;
+      if (!excluded.has(a.asset_name)) cur.total += a.balance;
       if (hiddenNames.has(a.asset_name)) cur.hidden += 1;
       else if (!(hideZero && a.balance === 0)) cur.items.push(a);
       map.set(g.key, cur);
@@ -106,7 +116,7 @@ export default function AssetsPage() {
     list.forEach((g) => g.items.sort(sorter));
     list.sort((x, y) => x.order - y.order || x.name.localeCompare(y.name, 'ko'));
     return list;
-  }, [balances, categories, mappings, hideZero]);
+  }, [balances, categories, mappings, hideZero, excluded]);
   const hiddenCount = useMemo(() => {
     const names = hiddenAssetNames(mappings);
     return balances.filter((a) => names.has(a.asset_name)).length;
@@ -127,11 +137,12 @@ export default function AssetsPage() {
     let assets = 0;
     let debts = 0;
     for (const a of balances) {
+      if (excluded.has(a.asset_name)) continue;
       if (a.balance > 0) assets += a.balance;
       else debts += -a.balance;
     }
     return { assets, debts, net: assets - debts };
-  }, [balances]);
+  }, [balances, excluded]);
 
   // 한 계좌의 한 해 거래 전체 (KST 기준 1월 1일 00:00 ~ 다음 해 1월 1일 00:00). 1,000건씩 나눠 받음
   const loadMonth = async (name: string, yr: string) => {
@@ -375,13 +386,32 @@ export default function AssetsPage() {
                             className="flex w-full items-center gap-2 px-2 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800/50"
                             aria-expanded={open}
                           >
-                            <span className="min-w-0 flex-1 truncate text-[15px] text-gray-900 dark:text-gray-100">{a.asset_name}</span>
-                            <span className={`shrink-0 text-[15px] tabular-nums ${amountColor(a.balance)}`}>{won(a.balance)}원</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[15px] text-gray-900 dark:text-gray-100">
+                                {a.asset_name}
+                                {excluded.has(a.asset_name) && (
+                                  <span className="ml-1.5 rounded bg-gray-200 px-1 py-0.5 align-middle text-[10px] text-gray-500 dark:bg-gray-700 dark:text-gray-300">합계 제외</span>
+                                )}
+                              </span>
+                              {memoByName.has(a.asset_name) && (
+                                <span className="block truncate text-[11.5px] text-gray-400">{memoByName.get(a.asset_name)}</span>
+                              )}
+                            </span>
+                            <span className={`shrink-0 text-[15px] tabular-nums ${excluded.has(a.asset_name) ? 'text-gray-400 dark:text-gray-500' : amountColor(a.balance)}`}>{won(a.balance)}원</span>
                           </button>
                           {open && (
                             <div className="mb-1 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
                               {/* 연도 이동 + 이 계좌로 거래 등록 */}
                               <div className="relative flex items-center justify-center gap-1 pb-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditAsset(a)}
+                                  className="absolute left-0 top-0 flex h-8 items-center gap-0.5 rounded-lg border border-gray-300 px-2 text-[12px] font-medium text-gray-700 dark:border-gray-600 dark:text-gray-200"
+                                  aria-label={`${a.asset_name} 편집`}
+                                >
+                                  <IconPencil size={14} stroke={1.8} aria-hidden="true" />
+                                  편집
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setAddFor(a.asset_name)}
@@ -488,6 +518,11 @@ export default function AssetsPage() {
             })}
             </>
           )}
+          {!isLoading && balances.some((a) => excluded.has(a.asset_name)) && (
+            <p className="mt-3 text-[11px] text-gray-400">
+              &lsquo;합계 제외&rsquo; 계좌는 자산·부채·합계와 그룹 합계에 들어가지 않아요. 계좌를 눌러 편집에서 바꿀 수 있어요.
+            </p>
+          )}
           {!isLoading && hiddenCount > 0 && (
             <p className="mt-3 text-[11px] text-gray-400">
               숨긴 계좌 {hiddenCount}개는 목록에만 안 보이고 합계에는 들어 있어요.{' '}
@@ -518,6 +553,25 @@ export default function AssetsPage() {
         editing={editing}
         onDelete={handleEditDelete}
       />
+
+      {editAsset && userId && (
+        <AssetEditSheet
+          asset={editAsset}
+          mapping={mappings.find((m) => m.asset_name === editAsset.asset_name) ?? null}
+          otherNames={balances.map((b) => b.asset_name).filter((n) => n !== editAsset.asset_name)}
+          userId={userId}
+          onClose={() => setEditAsset(null)}
+          onSaved={(name) => {
+            // 이름이 바뀌었으면 펼친 계좌도 새 이름으로
+            if (openAsset === editAsset.asset_name && name !== editAsset.asset_name) {
+              setOpenAsset(name);
+              openRef.current = name;
+            }
+            setAssetTx({});
+            invalidateFinance(queryClient);
+          }}
+        />
+      )}
 
       {payCard && userId && (
         <CardPaymentSheet
