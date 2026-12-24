@@ -11,13 +11,19 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { TextStyle, Color } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
+import { NodeSelection } from '@tiptap/pm/state';
 import Bookmark from './extensions/Bookmark';
+import PhotoGroup, { PHOTO_GROUP_MAX, PHOTO_LAYOUT_LABEL, normalizeLayout, type PhotoGroupImage, type PhotoLayout } from './extensions/PhotoGroup';
+import PhotoLayoutSheet from './PhotoLayoutSheet';
 import OnThisDay from './OnThisDay';
 import { getSupabase } from '../../lib/supabase';
 
+/** 줄인 뒤에도 이보다 크면 올리지 않음 (원본이 커도 줄이면 대부분 수백 KB) */
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 /** 한 번에 첨부할 수 있는 최대 장수 */
-const MAX_IMAGES_PER_UPLOAD = 10;
+const MAX_IMAGES_PER_UPLOAD = PHOTO_GROUP_MAX;
+/** 동시에 올리는 장수 */
+const UPLOAD_CONCURRENCY = 3;
 const MAX_IMAGE_EDGE = 1600;
 
 /** 글자색·형광펜 — 값은 globals.css 의 CSS 변수(라이트/다크 각각 정의)라서 테마가 바뀌어도 읽힘 */
@@ -193,6 +199,10 @@ export default function MemoEditor({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // 여러 장을 골랐을 때 — 배치를 고를 때까지 올리지 않고 기다림 (previews 는 기기 안 임시 주소)
+  const [pendingPhotos, setPendingPhotos] = useState<{ files: File[]; previews: string[]; skipped: number } | null>(null);
+  // 이미 넣은 사진 묶음의 배치 바꾸기
+  const [relayout, setRelayout] = useState<{ images: string[]; current: PhotoLayout } | null>(null);
   const [isBookmarkLoading, setIsBookmarkLoading] = useState(false);
 
   const editor = useEditor({
@@ -230,6 +240,7 @@ export default function MemoEditor({
       Color,
       Highlight.configure({ multicolor: true }),
       Bookmark,
+      PhotoGroup,
     ],
     content: content || '',
     onUpdate: ({ editor: ed }) => {
@@ -272,6 +283,10 @@ export default function MemoEditor({
             link: e.isActive('link'),
             color: (e.getAttributes('textStyle').color as string | undefined) ?? null,
             highlight: (e.getAttributes('highlight').color as string | undefined) ?? null,
+            // 사진 묶음을 골랐을 때만 — 배치 바꾸기 줄 표시용
+            photoGroup: e.isActive('photoGroup')
+              ? (JSON.stringify(e.getAttributes('photoGroup')) as string)
+              : null,
           }
         : null,
   });
@@ -293,109 +308,132 @@ export default function MemoEditor({
     }
   }, [editor]);
 
-  /** 한 번에 최대 10장. 파일 검사 → 순서대로 리사이즈·업로드 → 본문에 순서대로 삽입 */
-  const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files ?? []);
-    if (picked.length === 0 || !supabase || !editor) return;
+  const flashUpload = (text: string, ms = 3000) => {
+    setUploadMessage(text);
+    setTimeout(() => setUploadMessage((cur) => (cur === text ? '' : cur)), ms);
+  };
 
-    const files = picked.slice(0, MAX_IMAGES_PER_UPLOAD);
-    const skippedByCount = picked.length - files.length;
+  /**
+   * 본문에 블록을 넣는다. 뒤에 빈 문단을 함께 넣어 커서가 그리로 가게 한다.
+   * (사진은 넣고 나면 그 사진이 '선택된' 상태가 되어, 이어서 넣는 사진이 앞 사진을 덮어쓰던 문제 방지.
+   *  이미 사진·카드가 선택돼 있으면 덮어쓰지 않고 그 뒤에 넣는다)
+   */
+  const insertBlocks = (nodes: Record<string, unknown>[]) => {
+    if (!editor) return;
+    const content = [...nodes, { type: 'paragraph' }];
+    const { selection } = editor.state;
+    if (selection instanceof NodeSelection) editor.chain().focus().insertContentAt(selection.to, content).run();
+    else editor.chain().focus().insertContent(content).run();
+  };
 
-    const invalid = files.find((f) => !f.type.startsWith('image/'));
-    if (invalid) {
-      setUploadMessage('❌ 이미지 파일만 업로드 가능합니다.');
-      setTimeout(() => setUploadMessage(''), 3000);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-    const tooBig = files.find((f) => f.size > MAX_IMAGE_SIZE);
-    if (tooBig) {
-      setUploadMessage(
-        `❌ 이미지 크기는 장당 5MB 이하만 가능합니다. (${tooBig.name})`
-      );
-      setTimeout(() => setUploadMessage(''), 3000);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-
+  /** 줄이기 → 올리기 (동시에 몇 장씩, 고른 순서 유지) → 본문에 한 번에 넣기. layout 이 있으면 사진 묶음으로 */
+  const uploadAndInsert = async (files: File[], layout: PhotoLayout | null, skippedByCount: number) => {
+    if (!supabase || !editor || files.length === 0) return;
     setIsUploading(true);
     const total = files.length;
-    let done = 0;
-    let failed = 0;
+    const results: (PhotoGroupImage | null)[] = new Array(total).fill(null);
+    let finished = 0;
+    let bucketMissing = false;
+    const progress = () =>
+      setUploadMessage(total > 1 ? `📷 이미지 업로드 중... (${finished}/${total})` : '📷 이미지 업로드 중...');
+    progress();
+
+    const uploadOne = async (i: number) => {
+      try {
+        const prepared = await prepareImageForUpload(files[i]);
+        if (prepared.blob.size > MAX_IMAGE_SIZE) throw new Error('too-large');
+        const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${prepared.extension}`;
+        const { error } = await supabase.storage
+          .from('diary-images')
+          .upload(fileName, prepared.blob, { cacheControl: '3600', upsert: false, contentType: prepared.contentType });
+        if (error) throw error;
+        const { data: urlData } = supabase.storage.from('diary-images').getPublicUrl(fileName);
+        results[i] = {
+          src: urlData.publicUrl,
+          width: prepared.width > 0 ? prepared.width : null,
+          height: prepared.height > 0 ? prepared.height : null,
+        };
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message.includes('bucket')) bucketMissing = true;
+      } finally {
+        finished += 1;
+        progress();
+      }
+    };
 
     try {
-      for (let i = 0; i < total; i++) {
-        setUploadMessage(
-          total > 1 ? `📷 이미지 업로드 중... (${i + 1}/${total})` : '📷 이미지 업로드 중...'
-        );
-        const file = files[i];
-        try {
-          const prepared = await prepareImageForUpload(file);
-          const timestamp = Date.now();
-          const randomStr = Math.random().toString(36).substring(2, 8);
-          const fileName = `${timestamp}_${randomStr}.${prepared.extension}`;
-
-          const { error } = await supabase.storage
-            .from('diary-images')
-            .upload(fileName, prepared.blob, {
-              cacheControl: '3600',
-              upsert: false,
-              contentType: prepared.contentType,
-            });
-
-          if (error) throw error;
-
-          const { data: urlData } = supabase.storage
-            .from('diary-images')
-            .getPublicUrl(fileName);
-
-          const imageAttrs: { src: string; width?: number; height?: number } = {
-            src: urlData.publicUrl,
-          };
-          if (prepared.width > 0 && prepared.height > 0) {
-            imageAttrs.width = prepared.width;
-            imageAttrs.height = prepared.height;
-          }
-          // 선택한 순서대로 커서 위치에 이어서 삽입
-          editor.chain().focus().setImage(imageAttrs).run();
-          done += 1;
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : '';
-          if (msg.includes('bucket')) {
-            // 버킷 자체가 없으면 나머지도 전부 실패하므로 즉시 중단
-            throw err;
-          }
-          failed += 1;
+      let next = 0;
+      const worker = async () => {
+        while (next < total && !bucketMissing) {
+          const i = next;
+          next += 1;
+          await uploadOne(i);
         }
+      };
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, total) }, worker));
+
+      const ok = results.filter((r): r is PhotoGroupImage => !!r);
+      const failed = total - ok.length;
+      if (ok.length === 0) {
+        flashUpload(
+          bucketMissing
+            ? '❌ Storage 버킷이 없습니다. Supabase에서 diary-images 버킷을 생성해주세요.'
+            : '❌ 이미지 업로드에 실패했습니다.',
+          5000
+        );
+        return;
       }
 
-      if (failed === 0) {
-        setUploadMessage(
-          total > 1 ? `✅ 이미지 ${done}장이 추가되었습니다!` : '✅ 이미지가 추가되었습니다!'
-        );
+      if (layout && ok.length >= 2) {
+        insertBlocks([{ type: 'photoGroup', attrs: { layout: normalizeLayout(layout, ok.length), images: ok } }]);
       } else {
-        setUploadMessage(`⚠️ ${done}장 추가, ${failed}장 실패했습니다.`);
-      }
-      if (skippedByCount > 0) {
-        setUploadMessage(
-          (prev) =>
-            `${prev} (최대 ${MAX_IMAGES_PER_UPLOAD}장까지만 업로드되어 ${skippedByCount}장은 제외됨)`
+        insertBlocks(
+          ok.map((img) => ({
+            type: 'image',
+            attrs: { src: img.src, ...(img.width && img.height ? { width: img.width, height: img.height } : {}) },
+          }))
         );
       }
-      setTimeout(() => setUploadMessage(''), skippedByCount > 0 || failed > 0 ? 5000 : 2000);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '';
-      let errorMessage = '이미지 업로드에 실패했습니다.';
-      if (msg.includes('bucket')) {
-        errorMessage =
-          'Storage 버킷이 없습니다. Supabase에서 diary-images 버킷을 생성해주세요.';
-      }
-      setUploadMessage(`❌ ${errorMessage}`);
-      setTimeout(() => setUploadMessage(''), 5000);
+
+      let text =
+        failed === 0
+          ? total > 1
+            ? `✅ 이미지 ${ok.length}장이 추가되었습니다!`
+            : '✅ 이미지가 추가되었습니다!'
+          : `⚠️ ${ok.length}장 추가, ${failed}장 실패했습니다.`;
+      if (skippedByCount > 0) text += ` (한 번에 ${MAX_IMAGES_PER_UPLOAD}장까지라 ${skippedByCount}장은 제외됨)`;
+      flashUpload(text, skippedByCount > 0 || failed > 0 ? 5000 : 2000);
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  /** 사진 고르기 — 1장이면 바로 넣고, 여러 장(최대 5장)이면 배치를 먼저 고름 */
+  const handleImageUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (picked.length === 0 || !supabase || !editor) return;
+
+    const images = picked.filter((f) => f.type.startsWith('image/'));
+    if (images.length === 0) {
+      flashUpload('❌ 이미지 파일만 업로드 가능합니다.');
+      return;
+    }
+    const files = images.slice(0, MAX_IMAGES_PER_UPLOAD);
+    const skipped = picked.length - files.length;
+
+    if (files.length === 1) {
+      void uploadAndInsert(files, null, skipped);
+      return;
+    }
+    setPendingPhotos({ files, previews: files.map((f) => URL.createObjectURL(f)), skipped });
+  };
+
+  const closePendingPhotos = () => {
+    setPendingPhotos((cur) => {
+      cur?.previews.forEach((u) => URL.revokeObjectURL(u));
+      return null;
+    });
   };
 
   /** 🔖 링크 북마크 카드 — URL 을 받아 제목·설명·썸네일을 가져와 카드로 삽입 */
@@ -631,6 +669,27 @@ export default function MemoEditor({
               ))}
             </div>
           )}
+          {/* 사진 묶음을 골랐을 때 — 배치 바꾸기 */}
+          {tb?.photoGroup && (() => {
+            const attrs = JSON.parse(tb.photoGroup) as { layout: string; images: PhotoGroupImage[] };
+            const images = (attrs.images ?? []).map((i) => i.src);
+            const current = normalizeLayout(attrs.layout, images.length);
+            return (
+              <div className="flex items-center gap-2 border-b border-gray-100 px-3 py-1.5 dark:border-gray-800">
+                <span className="min-w-0 flex-1 truncate text-xs text-gray-600 dark:text-gray-300">
+                  사진 {images.length}장 · {PHOTO_LAYOUT_LABEL[current]}
+                </span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setRelayout({ images, current })}
+                  className="h-8 flex-shrink-0 rounded-lg bg-gray-900 px-3 text-xs font-semibold text-white dark:bg-gray-100 dark:text-gray-900"
+                >
+                  배치 바꾸기
+                </button>
+              </div>
+            );
+          })()}
           {/* 서식 툴바 (가로 스크롤) */}
           <div
             className="flex items-center gap-0 overflow-x-auto scrollbar-hide px-2 pt-1.5 pb-1"
@@ -817,7 +876,8 @@ export default function MemoEditor({
               />
               <button
                 type="button"
-                title="이미지 (최대 10장)"
+                title={`이미지 (한 번에 최대 ${MAX_IMAGES_PER_UPLOAD}장)`}
+                aria-label={`이미지 추가 (한 번에 최대 ${MAX_IMAGES_PER_UPLOAD}장)`}
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
                 className={`${toolBtnClass(false)} disabled:opacity-50`}
@@ -861,6 +921,29 @@ export default function MemoEditor({
           </div>
         </div>
       </div>
+
+      {pendingPhotos && (
+        <PhotoLayoutSheet
+          images={pendingPhotos.previews}
+          onCancel={closePendingPhotos}
+          onPick={(layout) => {
+            const { files, skipped } = pendingPhotos;
+            closePendingPhotos();
+            void uploadAndInsert(files, layout, skipped);
+          }}
+        />
+      )}
+      {relayout && (
+        <PhotoLayoutSheet
+          images={relayout.images}
+          current={relayout.current}
+          onCancel={() => setRelayout(null)}
+          onPick={(layout) => {
+            editor?.chain().focus().setPhotoGroupLayout(layout).run();
+            setRelayout(null);
+          }}
+        />
+      )}
 
       <style jsx global>{`
         .ProseMirror {

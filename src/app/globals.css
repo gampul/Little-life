@@ -399,3 +399,113 @@ input[type="checkbox"]:focus {
   border-radius: 0;
   max-width: none;
 }
+
+/* ── 사진 묶음 (에디터 + 상세 본문 + 배치 고르기 미리보기 공통) ──
+   data-layout: stack(위아래) · swipe(좌우 넘기기) · c-*(콜라주), data-count: 장수 */
+.photo-group {
+  margin: 1rem 0;
+}
+.photo-group img,
+.ProseMirror .photo-group img,
+.memo-content.prose .photo-group img {
+  display: block;
+  margin: 0;
+  max-width: none;
+}
+/* 위아래로 이어서 */
+.photo-group[data-layout='stack'] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.photo-group[data-layout='stack'] img {
+  width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+/* 좌우로 넘기기 — 다음 사진이 살짝 보이게 */
+.photo-group[data-layout='swipe'] {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  padding-bottom: 6px;
+}
+.photo-group[data-layout='swipe'] img {
+  flex: 0 0 86%;
+  width: 86%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 0.5rem;
+  scroll-snap-align: center;
+}
+.dark .photo-group[data-layout='swipe'] img {
+  background: rgba(255, 255, 255, 0.06);
+}
+/* 콜라주 — 칸에 맞춰 잘라서 채움 */
+.photo-group[data-layout^='c-'] {
+  display: grid;
+  gap: 3px;
+  border-radius: 0.625rem;
+  overflow: hidden;
+}
+.photo-group[data-layout^='c-'] img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  border-radius: 0;
+}
+/* 나란히 */
+.photo-group[data-layout='c-cols'] { grid-auto-flow: column; grid-auto-columns: 1fr; aspect-ratio: 3 / 2; }
+.photo-group[data-layout='c-cols'][data-count='3'] { aspect-ratio: 2 / 1; }
+/* 위아래 두 칸 */
+.photo-group[data-layout='c-rows'] { grid-template-rows: 1fr 1fr; aspect-ratio: 4 / 5; }
+/* 왼쪽 크게 */
+.photo-group[data-layout='c-left'] { grid-template-columns: 2fr 1fr; grid-auto-rows: 1fr; aspect-ratio: 3 / 2; }
+.photo-group[data-layout='c-left'] img:first-child { grid-row: 1 / span 2; }
+.photo-group[data-layout='c-left'][data-count='4'] { aspect-ratio: 4 / 3; }
+.photo-group[data-layout='c-left'][data-count='4'] img:first-child { grid-row: 1 / span 3; }
+.photo-group[data-layout='c-left'][data-count='5'] { aspect-ratio: 1 / 1; }
+.photo-group[data-layout='c-left'][data-count='5'] img:first-child { grid-row: 1 / span 4; }
+/* 위쪽 크게 */
+.photo-group[data-layout='c-top'] { grid-template-rows: 2fr 1fr; grid-template-columns: 1fr 1fr; aspect-ratio: 1 / 1; }
+.photo-group[data-layout='c-top'] img:first-child { grid-column: 1 / -1; }
+.photo-group[data-layout='c-top'][data-count='4'] { grid-template-columns: repeat(3, 1fr); }
+.photo-group[data-layout='c-top'][data-count='5'] { grid-template-columns: repeat(4, 1fr); aspect-ratio: 5 / 4; }
+/* 격자 — 4장: 2×2, 5장: 위 2 + 아래 3 */
+.photo-group[data-layout='c-grid'] { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 1 / 1; }
+.photo-group[data-layout='c-grid'][data-count='5'] { grid-template-columns: repeat(6, 1fr); aspect-ratio: 6 / 5; }
+.photo-group[data-layout='c-grid'][data-count='5'] img { grid-column: span 2; }
+.photo-group[data-layout='c-grid'][data-count='5'] img:nth-child(-n + 2) { grid-column: span 3; }
+
+.ProseMirror .photo-group.ProseMirror-selectednode {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+/* 배치 고르기 미리보기 — 작은 칸 안에 같은 모양으로 */
+.photo-group--thumb {
+  margin: 0;
+  pointer-events: none;
+}
+.photo-group--thumb[data-layout='stack'],
+.photo-group--thumb[data-layout='swipe'] {
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  gap: 3px;
+  padding: 0;
+}
+.photo-group--thumb[data-layout='stack'] img { border-radius: 3px; }
+.photo-group--thumb[data-layout='swipe'] img {
+  flex: 0 0 78%;
+  width: 78%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.photo-group--thumb[data-layout^='c-'] { gap: 2px; border-radius: 4px; }
