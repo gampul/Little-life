@@ -198,6 +198,15 @@ export default function MemoEditor({
 }: MemoEditorProps) {
   const supabase = getSupabase();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  // 화면 키보드가 가린 높이(px). 모바일은 키보드가 화면 위에 덮이기만 해서 아래 고정 바가 그 밑에 깔림
+  // → 보이는 영역(visualViewport) 기준으로 그만큼 바를 위로 올린다
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  // 키보드가 떠 있는 동안에는 글 보이는 자리가 좁으므로 도구 상자를 접어 두고 오른쪽 버튼으로 펼침
+  // (직접 접을 때까지 펼친 상태 유지 — 서식을 연달아 쓸 때 매번 열지 않게)
+  const [kbToolsOpen, setKbToolsOpen] = useState(false);
+  const keyboardUp = keyboardInset > 0;
+  const showBottomBar = !keyboardUp || kbToolsOpen;
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -309,6 +318,48 @@ export default function MemoEditor({
       setTimeout(() => editor.commands.focus('end'), 100);
     }
   }, [editor]);
+
+  // 키보드 높이 따라가기 — 키보드가 뜨거나 화면이 밀릴 때마다 다시 계산
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const hidden = window.innerHeight - vv.height - vv.offsetTop;
+      // 주소창이 접히는 정도의 작은 차이나 확대(핀치 줌) 중에는 움직이지 않음
+      setKeyboardInset(hidden > 80 && vv.scale <= 1.01 ? Math.round(hidden) : 0);
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  // 키보드가 떠 있을 때 글 쓰는 위치(커서)가 올라온 도구 막대 뒤로 숨지 않게 화면을 밀어 줌
+  useEffect(() => {
+    if (!editor || keyboardInset === 0) return;
+    const ensureCaretVisible = () => {
+      const vv = window.visualViewport;
+      if (!vv || !editor.isFocused) return;
+      const caret = editor.view.coordsAtPos(editor.state.selection.head);
+      // 접혀 있으면(막대 숨김) 오른쪽 버튼 높이만큼만 비워 둠
+      const barHeight = bottomBarRef.current?.offsetHeight || 60;
+      const limit = vv.offsetTop + vv.height - barHeight - 12;
+      if (caret.bottom <= limit) return;
+      // 글쓰기 창은 화면을 덮는 스크롤 상자 안에 있으므로 그 상자를 밀어 올림 (없으면 창 전체)
+      let scroller: HTMLElement | null = editor.view.dom.parentElement;
+      while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+      (scroller ?? window).scrollBy({ top: caret.bottom - limit });
+    };
+    const t = setTimeout(ensureCaretVisible, 50);
+    editor.on('selectionUpdate', ensureCaretVisible);
+    return () => {
+      clearTimeout(t);
+      editor.off('selectionUpdate', ensureCaretVisible);
+    };
+  }, [editor, keyboardInset, kbToolsOpen]);
 
   const flashUpload = (text: string, ms = 3000) => {
     setUploadMessage(text);
@@ -610,6 +661,8 @@ export default function MemoEditor({
       </div>
       {/* 모바일은 툴바가 두 줄이라 하단 바가 한 줄만큼 더 높음 */}
       <div className="h-11 md:hidden" aria-hidden />
+      {/* 키보드가 떠 있으면 도구 막대가 그만큼 올라오므로, 글 끝까지 밀어 올릴 수 있게 여백 추가 */}
+      {keyboardInset > 0 && <div style={{ height: keyboardInset }} aria-hidden />}
       {/* 팔레트가 열리면 하단 바가 높아지므로 본문 끝이 가려지지 않게 여백 추가 */}
       {paletteOpen && <div className="h-20" aria-hidden />}
 
@@ -618,7 +671,14 @@ export default function MemoEditor({
         스크롤 위치와 무관하게 항상 보이므로 긴 글 아래쪽을 편집할 때도 바로 서식 적용 가능.
         오버레이(z-[110]) 안에서 렌더되므로 FooterNav(z-[100]) 위에 놓임.
       */}
-      <div className="fixed bottom-0 left-0 right-0 z-[120] bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm border-t border-gray-200 dark:border-gray-800 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] pb-[env(safe-area-inset-bottom,0px)]">
+      <div
+        ref={bottomBarRef}
+        style={keyboardInset > 0 ? { bottom: keyboardInset } : undefined}
+        // 접었을 때도 지우지 않고 숨기기만 함 — 사진 고르기 input 이 이 안에 있음
+        className={`${showBottomBar ? '' : 'hidden '}fixed bottom-0 left-0 right-0 z-[120] bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm border-t border-gray-200 dark:border-gray-800 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] ${
+          keyboardInset > 0 ? '' : 'pb-[env(safe-area-inset-bottom,0px)]'
+        }`}
+      >
         <div className="max-w-2xl mx-auto">
           {/* 글자색·형광펜 팔레트 (툴바 A 버튼으로 열고 닫음) */}
           {paletteOpen && (
@@ -697,6 +757,8 @@ export default function MemoEditor({
           {/* 서식 툴바 — 좌우 스크롤 없이 한 화면에 모두. 모바일: 8칸 × 2줄, 넓은 화면: 16칸 한 줄 */}
           <div
             className="grid grid-cols-8 gap-0.5 px-2 pt-1.5 pb-1 md:grid-cols-[repeat(16,minmax(0,1fr))]"
+            // 버튼을 눌러도 본문 포커스가 빠지지 않게 — 키보드가 내려갔다 올라오며 화면이 출렁이는 것 방지
+            onMouseDown={(e) => e.preventDefault()}
             style={{ touchAction: 'manipulation' }}
           >
             <ToolbarGroup label="실행 취소">
@@ -905,6 +967,21 @@ export default function MemoEditor({
             >
               {displayMessage}
             </p>
+            {keyboardUp && (
+              <button
+                type="button"
+                // 누를 때 본문 포커스를 뺏지 않게(키보드가 내려가지 않게)
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setKbToolsOpen(false)}
+                aria-label="서식 도구 접기"
+                title="서식 도구 접기"
+                className="flex-shrink-0 h-10 w-10 rounded-xl flex items-center justify-center text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+            )}
             <button
               type="button"
               onClick={onCancel}
@@ -925,6 +1002,28 @@ export default function MemoEditor({
           </div>
         </div>
       </div>
+
+      {/* 키보드가 떠 있고 도구 상자를 접어 둔 동안 — 키보드 바로 위 오른쪽에 펼치기 버튼 */}
+      {keyboardUp && !kbToolsOpen && (
+        <div className="fixed right-3 z-[121] flex items-center gap-2" style={{ bottom: keyboardInset + 10 }}>
+          {displayMessage && (
+            <span className="max-w-[60vw] truncate rounded-full bg-gray-900/85 px-3 py-1.5 text-xs text-white" aria-live="polite">
+              {displayMessage}
+            </span>
+          )}
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setKbToolsOpen(true)}
+            aria-label="서식 도구 열기"
+            title="서식 도구 열기"
+            style={{ touchAction: 'manipulation' }}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-gray-900 text-white shadow-lg ring-1 ring-black/10 dark:bg-gray-100 dark:text-gray-900"
+          >
+            <span className="text-[15px] font-bold leading-none" aria-hidden="true">Aa</span>
+          </button>
+        </div>
+      )}
 
       {pendingPhotos && (
         <PhotoLayoutSheet
