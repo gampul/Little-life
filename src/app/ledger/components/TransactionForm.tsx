@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { IconCheck, IconChevronDown, IconSearch, IconX } from '@tabler/icons-react';
 import { getSupabase } from '../../../lib/supabase';
 import { useAuth } from '../../components/AuthProvider';
+import { hiddenAssetNames, makeAssetSorter, makeGroupResolver, type AssetCategory, type AssetMapping } from '../../assets/assetGroups';
 import { categoryIcon } from '../ledgerUtils';
 
 /** 최근 1년 사용 기록 — 자산·분류를 자주 쓴 순서로 보여 주기 위함 */
@@ -71,6 +72,7 @@ interface Category {
   is_active: boolean;
 }
 
+
 interface AssetItem {
   asset_name: string;
   balance: number;
@@ -98,6 +100,8 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
   
   // 자산 관련 상태
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  // 자산 화면의 그룹·순서·숨김 설정 — 자산 선택판을 자산 화면과 같은 모양으로 보여 주는 데 씀
+  const [assetGroupData, setAssetGroupData] = useState<{ categories: AssetCategory[]; mappings: AssetMapping[] }>({ categories: [], mappings: [] });
   const [isLoadingAssets, setIsLoadingAssets] = useState(true);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [picker, setPickerState] = useState<PickerKind | null>(null);
@@ -148,6 +152,16 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             p_user_id: user.id
           });
           
+          // 자산 그룹·계좌 설정 (실패해도 선택판은 자동 분류로 보임)
+          const [groupRes, mapRes] = await Promise.all([
+            supabase.from('asset_categories').select('id, name, type, sort_order').eq('user_id', user.id).order('sort_order'),
+            supabase.from('asset_category_mappings').select('asset_name, category_id, is_hidden, sort_order').eq('user_id', user.id),
+          ]);
+          setAssetGroupData({
+            categories: (groupRes.data ?? []) as AssetCategory[],
+            mappings: (mapRes.data ?? []) as AssetMapping[],
+          });
+
           // 최근 1년 사용 기록 (자주 쓴 자산·분류 순서)
           const since = new Date(Date.now() - 365 * 86400000).toISOString();
           const rows: UsageRow[] = [];
@@ -227,11 +241,30 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
     }
     const info = new Map(assets.map((a) => [a.asset_name.trim(), a]));
     const names = new Set<string>([...info.keys(), ...cnt.keys()]);
+    // 자산 화면과 같은 그룹·그룹 순서·그룹 안 순서
+    const { groupOf } = makeGroupResolver(assetGroupData.categories, assetGroupData.mappings);
+    const hiddenNames = hiddenAssetNames(assetGroupData.mappings);
+    const sorter = makeAssetSorter(assetGroupData.mappings);
     return [...names]
-      .map((name) => ({ name, used: cnt.get(name) ?? 0, balance: Number(info.get(name)?.balance ?? 0), isDebt: !!info.get(name)?.is_debt }))
-      // 최근에 안 쓰고 잔액도 0인 자산은 뒤로
-      .sort((a, b) => b.used - a.used || Number(b.balance !== 0) - Number(a.balance !== 0) || a.name.localeCompare(b.name, 'ko'));
-  }, [assets, usage]);
+      .map((name) => {
+        const g = groupOf(name);
+        return {
+          name,
+          used: cnt.get(name) ?? 0,
+          balance: Number(info.get(name)?.balance ?? 0),
+          isDebt: !!info.get(name)?.is_debt,
+          groupKey: g.key,
+          groupName: g.name,
+          groupIcon: g.icon,
+          groupOrder: g.order,
+          hidden: hiddenNames.has(name),
+        };
+      })
+      .sort((a, b) =>
+        a.groupOrder - b.groupOrder ||
+        a.groupName.localeCompare(b.groupName, 'ko') ||
+        sorter({ asset_name: a.name, balance: a.balance }, { asset_name: b.name, balance: b.balance }));
+  }, [assets, usage, assetGroupData]);
 
   const categoryOptions = useMemo(() => {
     const dbType = formData.transaction_type === '수입' ? 'income' : 'expense';
@@ -262,7 +295,9 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
     if (!isOpen || editing) return;
     setFormData((prev) => {
       let next = prev;
-      if (!prev.asset && assetOptions[0]) next = { ...next, asset: assetOptions[0].name };
+      // 기본 자산은 예전처럼 가장 자주 쓴 자산 (목록 순서는 자산 화면과 같아졌지만 기본값은 그대로)
+      const mostUsed = assetOptions.reduce<(typeof assetOptions)[number] | null>((best, o) => (!best || o.used > best.used ? o : best), null);
+      if (!prev.asset && mostUsed) next = { ...next, asset: mostUsed.name };
       if (prev.transaction_type !== '자산이체' && !prev.category && categoryOptions[0]) next = { ...next, category: categoryOptions[0].name };
       return next;
     });
@@ -627,6 +662,13 @@ interface AssetOption {
   used: number;
   balance: number;
   isDebt: boolean;
+  /** 자산 화면의 그룹 */
+  groupKey: string;
+  groupName: string;
+  groupIcon: string;
+  groupOrder: number;
+  /** 자산 화면에서 숨긴 계좌 */
+  hidden: boolean;
 }
 
 /** 검색용: 대소문자·공백 무시 */
@@ -635,30 +677,43 @@ const searchKey = (v: string) => v.toLowerCase().replace(/\s+/g, '');
 /** 자주 쓰는 자산으로 따로 보여 줄 개수 */
 const FREQUENT_COUNT = 6;
 
-/** 자산 선택 목록 — 검색 + 자주 쓰는 자산 / 자산 / 부채 구역, 안 쓰는 자산은 접어 둠 */
+/**
+ * 자산 선택 목록 — 자산 화면과 같은 그룹·같은 순서. 맨 위에 자주 쓰는 자산, 검색.
+ * 숨긴 계좌와 1년간 안 쓰고 잔액 0인 계좌는 접어 둠.
+ * options 는 이미 그룹 순서 → 그룹 안 순서로 정렬돼 있음.
+ */
 function AssetPickerList({ options, current, onPick }: { options: AssetOption[]; current: string; onPick: (name: string) => void }) {
   const [query, setQuery] = useState('');
   const [showStale, setShowStale] = useState(false);
   const q = searchKey(query);
 
-  // 1년간 안 쓰고 잔액 0인 자산 (지금 고른 자산은 항상 보임)
-  const isStale = (o: AssetOption) => o.used === 0 && o.balance === 0 && o.name !== current;
+  // 접어 두는 계좌: 자산 화면에서 숨겼거나, 1년간 안 쓰고 잔액 0 (지금 고른 자산은 항상 보임)
+  const isStale = (o: AssetOption) => (o.hidden || (o.used === 0 && o.balance === 0)) && o.name !== current;
 
   const sections = useMemo(() => {
+    const byGroup = (items: AssetOption[], prefix: string) => {
+      const list: { key: string; title: string; items: AssetOption[] }[] = [];
+      for (const o of items) {
+        let sec = list[list.length - 1];
+        if (!sec || sec.key !== prefix + o.groupKey) {
+          sec = { key: prefix + o.groupKey, title: `${o.groupIcon ? `${o.groupIcon} ` : ''}${o.groupName}`, items: [] };
+          list.push(sec);
+        }
+        sec.items.push(o);
+      }
+      return list;
+    };
     if (q) {
-      // 검색 중에는 접어 둔 자산까지 모두 한 목록으로
-      return [{ title: '', items: options.filter((o) => searchKey(o.name).includes(q)) }];
+      // 검색 중에는 접어 둔 자산까지 모두, 그룹별로
+      return byGroup(options.filter((o) => searchKey(o.name).includes(q)), 'q-');
     }
     const live = options.filter((o) => !isStale(o));
-    const frequent = live.filter((o) => o.used > 0).slice(0, FREQUENT_COUNT);
-    const frequentNames = new Set(frequent.map((o) => o.name));
-    const rest = live.filter((o) => !frequentNames.has(o.name));
+    const frequent = [...live].filter((o) => o.used > 0).sort((a, b) => b.used - a.used).slice(0, FREQUENT_COUNT);
     return [
-      { title: '자주 쓰는 자산', items: frequent },
-      { title: '자산', items: rest.filter((o) => !o.isDebt) },
-      { title: '부채', items: rest.filter((o) => o.isDebt) },
-      ...(showStale ? [{ title: '안 쓰는 자산', items: options.filter(isStale) }] : []),
-    ].filter((sec) => sec.items.length > 0);
+      ...(frequent.length > 0 ? [{ key: 'frequent', title: '자주 쓰는 자산', items: frequent }] : []),
+      ...byGroup(live, 'g-'),
+      ...(showStale ? [{ key: 'stale', title: '숨긴·안 쓰는 자산', items: options.filter(isStale) }] : []),
+    ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options, q, current, showStale]);
 
@@ -708,7 +763,7 @@ function AssetPickerList({ options, current, onPick }: { options: AssetOption[];
       )}
 
       {sections.map((sec) => (
-        <section key={sec.title || 'result'} className="mb-3">
+        <section key={sec.key} className="mb-3">
           {sec.title && (
             <h3 className="mb-1 px-1 text-[12px] font-semibold text-gray-500 dark:text-gray-400">
               {sec.title} <span className="font-normal tabular-nums text-gray-400 dark:text-gray-500">{sec.items.length}</span>
@@ -717,7 +772,7 @@ function AssetPickerList({ options, current, onPick }: { options: AssetOption[];
           <div className="grid grid-cols-2 gap-1.5">
             {sec.items.map((o) => {
               const active = current === o.name;
-              const dim = o.used === 0 && o.balance === 0 && !active;
+              const dim = (o.hidden || (o.used === 0 && o.balance === 0)) && !active;
               return (
                 <button
                   key={o.name}
@@ -732,9 +787,9 @@ function AssetPickerList({ options, current, onPick }: { options: AssetOption[];
                   }`}
                 >
                   <span className="min-w-0 flex-1 line-clamp-2">{o.name}</span>
-                  {/* 검색 결과는 구역이 없으니 부채를 따로 표시 */}
-                  {o.isDebt && q && (
-                    <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${active ? 'bg-white/20 dark:bg-gray-900/10' : 'bg-gray-200 text-gray-500 dark:bg-gray-600 dark:text-gray-300'}`}>부채</span>
+                  {/* 접어 둔 구역·검색 결과에서는 숨긴 계좌를 따로 표시 */}
+                  {o.hidden && (
+                    <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${active ? 'bg-white/20 dark:bg-gray-900/10' : 'bg-gray-200 text-gray-500 dark:bg-gray-600 dark:text-gray-300'}`}>숨김</span>
                   )}
                   {active && <IconCheck size={15} stroke={2.5} className="shrink-0" aria-hidden="true" />}
                 </button>
@@ -746,7 +801,7 @@ function AssetPickerList({ options, current, onPick }: { options: AssetOption[];
 
       {!q && (staleCount > 0 || showStale) && (
         <button type="button" onClick={() => setShowStale((v) => !v)} className="w-full py-2 text-center text-[12px] text-gray-500 dark:text-gray-400">
-          {showStale ? '안 쓰는 자산 접기' : `안 쓰는 자산 ${staleCount}개 더 보기`}
+          {showStale ? '숨긴·안 쓰는 자산 접기' : `숨긴·안 쓰는 자산 ${staleCount}개 더 보기`}
         </button>
       )}
     </>
