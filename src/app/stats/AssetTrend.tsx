@@ -34,6 +34,15 @@ export function assetProductName(account: string, productByAccount: Map<string, 
   return stripped || account.trim();
 }
 
+export interface NamePieSlice {
+  name: string;
+  value: number;
+  color: string;
+}
+
+/** 그 외로 합친 조각 색 */
+const REST_COLOR = '#c9c5b8';
+
 /** untils(오름차순) 각 시점 이전 거래까지 더한 계좌별 잔액 — 한 번만 훑음. 계산식은 자산 화면과 같음 */
 function snapshots(rows: { ms: number; r: BalanceRow }[], untils: number[], excluded: Set<string>): Map<string, number>[] {
   const cur = new Map<string, number>();
@@ -90,7 +99,7 @@ function Spark({ vals, color }: { vals: (number | null)[]; color: string }) {
 }
 
 export function AssetTrend({
-  userId, balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick, listSlot,
+  userId, balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick, listSlot, onNamePie,
 }: {
   userId: string;
   balRows: { ms: number; r: BalanceRow }[];
@@ -107,6 +116,11 @@ export function AssetTrend({
   onPick: (i: number) => void;
   /** 그룹별·자산명별 현황 목록을 그릴 자리 (없으면 그래프 바로 아래) */
   listSlot?: HTMLElement | null;
+  /**
+   * 자산명별로 보고 있을 때 원형 그래프에 쓸 조각 (추이 그래프와 같은 항목·같은 색, 고른 시점 금액). 그룹별이면 null.
+   * 화면의 원형 그래프가 추이 그래프와 같은 기준을 따르게 하려고 알려 줌
+   */
+  onNamePie?: (slices: NamePieSlice[] | null) => void;
 }) {
   const [dim, setDim] = useState<Dim>('group');
   /** 자산명별에서 한 그룹만 볼 때 그 그룹 key (null = 전체) */
@@ -206,6 +220,24 @@ export function AssetTrend({
   const nameSeries = useMemo(() => build('name', groupFilter), [snaps, side, resolver, productByAccount, groupFilter, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const series = dim === 'group' ? groupSeries : nameSeries;
   const focused = dim === 'name' && focus ? nameSeries.find((s) => s.key === focus) ?? null : null;
+
+  // 자산명별일 때 원형 그래프 조각 — 추이 그래프와 같은 순서·색 (큰 6개 + 그 외)
+  const namePie = useMemo((): NamePieSlice[] | null => {
+    if (dim !== 'name' || sel < 0) return null;
+    const live = nameSeries.map((s, k) => ({ s, k, v: s.vals[sel + 1] ?? 0 })).filter((x) => x.v > 0);
+    if (live.length === 0) return null;
+    const head = live.filter((x) => x.k < TOP).map((x) => ({ name: x.s.label, value: x.v, color: colorAt(x.k) }));
+    const tail = live.filter((x) => x.k >= TOP);
+    if (tail.length > 0) head.push({ name: `그 외 ${tail.length}개`, value: tail.reduce((t, x) => t + x.v, 0), color: REST_COLOR });
+    return head;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dim, nameSeries, sel]);
+  const namePieKey = namePie ? namePie.map((x) => `${x.name}:${x.value}:${x.color}`).join('|') : '';
+  useEffect(() => {
+    onNamePie?.(namePie);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [namePieKey]);
+  useEffect(() => () => { onNamePie?.(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (sel < 0 || groupSeries.length === 0) return null;
 
@@ -399,7 +431,7 @@ export function AssetTrend({
     if (dim === 'group' && rest.length > 0) row.rest = p.started ? rest.reduce((t, s) => t + (s.vals[j + 1] ?? 0), 0) : null;
     return row;
   });
-  const restColor = '#c9c5b8';
+  const restColor = REST_COLOR;
 
   // 자산명별: 한두 계열만 유난히 크면(부동산 등) 나머지 선이 바닥에 붙어 안 보임
   // → 눈금은 나머지 계열에 맞추고, 큰 계열은 눈금 위쪽에 물결 표시로 잘라 그린 뒤 실제 금액을 적음

@@ -13,7 +13,7 @@ import { TransactionForm, type EditableTransaction, type TransactionData } from 
 import { CategoryRenameSheet } from '../ledger/components/CategoryRenameSheet';
 import { getSupabase } from '../../lib/supabase';
 import { excludedFromTotal, makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
-import { AssetTrend } from './AssetTrend';
+import { AssetTrend, type NamePieSlice } from './AssetTrend';
 
 /** 보는 단위: 한 달 / 한 해 / 전체 누적(첫 기록 ~ 지금) */
 type Mode = 'month' | 'year' | 'all';
@@ -506,6 +506,9 @@ export default function StatsPage() {
   const isBalance = kind === 'asset' || kind === 'debt';
   // 추이 구역(AssetTrend)의 현황 목록을 원형 그래프 아래에 그리기 위한 자리
   const [trendListSlot, setTrendListSlot] = useState<HTMLDivElement | null>(null);
+  // 추이 구역이 자산명별일 때의 원형 그래프 조각 (그룹별이면 null → 그룹 기준 원형 그래프)
+  const [namePieRaw, setNamePie] = useState<NamePieSlice[] | null>(null);
+  const namePie = isBalance ? namePieRaw : null;
   const cats = useMemo(() => (isBalance ? [] : groupByCategory(periodTx.filter((t) => t.kind === kind))), [periodTx, kind, isBalance]);
 
   // ── 자산·부채: 전체 거래를 한 번 받아 두고, 보고 있는 기간의 끝 시점 잔액을 화면에서 계산 ──
@@ -631,14 +634,20 @@ export default function StatsPage() {
   const kindTotal =
     kind === 'income' ? totals.income : kind === 'expense' ? totals.expense : kind === 'asset' ? balTotals?.asset ?? 0 : balTotals?.debt ?? 0;
   const pieData = useMemo(
-    () => (isBalance
+    () => (namePie
+      ? namePie.map((x) => ({ name: x.name, value: x.value, icon: '' }))
+      : isBalance
       ? balGroups.map((g) => ({ name: g.name, value: g.total, icon: g.icon }))
       : cats.map((c) => ({ name: c.name, value: c.total, icon: categoryIcon(c.name) }))),
-    [isBalance, balGroups, cats]
+    [isBalance, balGroups, cats, namePie]
   );
-  const labelPos = useMemo(() => layoutLabels(pieData, kindTotal, 150), [pieData, kindTotal]);
+  // 자산명별 원형 그래프는 그 조각들의 합이 100% (그룹 하나만 골라 볼 때는 그 그룹 안에서의 비중)
+  const pieTotal = namePie ? namePie.reduce((t, x) => t + x.value, 0) : kindTotal;
+  const labelPos = useMemo(() => layoutLabels(pieData, pieTotal, 150), [pieData, pieTotal]);
   const tone: Tone = kind === 'income' || kind === 'asset' ? 'blue' : 'red';
   const colorAt = (i: number) => toneColor(tone, i, pieData.length);
+  /** 원형 그래프 조각 색 — 자산명별이면 추이 그래프와 같은 색 */
+  const pieColorAt = (i: number) => (namePie ? namePie[i]?.color ?? colorAt(i) : colorAt(i));
 
   const step = (dir: -1 | 1) => {
     if (mode === 'all') return;
@@ -928,6 +937,7 @@ export default function StatsPage() {
                   colorAt={(i) => toneColor(tone, i, 8)}
                   onPick={pickMonth}
                   listSlot={trendListSlot}
+                  onNamePie={setNamePie}
                 />
               )}
 
@@ -960,7 +970,7 @@ export default function StatsPage() {
                         const x = pos.right ? Math.min(rawX, cx * 2 - estW - 2) : Math.max(rawX, estW + 2);
                         const y = cy + pos.ly;
                         const elbowX = x + (pos.right ? -8 : 8);
-                        const color = colorAt(Number(props.index));
+                        const color = pieColorAt(Number(props.index));
                         return (
                           <g>
                             <path
@@ -976,9 +986,9 @@ export default function StatsPage() {
                           </g>
                         );
                       }}
-                      onClick={(d: { name?: string }) => d?.name && setOpenCat((o) => (o === d.name ? null : d.name!))}
+                      onClick={(d: { name?: string }) => !namePie && d?.name && setOpenCat((o) => (o === d.name ? null : d.name!))}
                     >
-                      {pieData.map((c, i) => <Cell key={c.name} fill={colorAt(i)} style={{ cursor: 'pointer' }} />)}
+                      {pieData.map((c, i) => <Cell key={c.name} fill={pieColorAt(i)} style={{ cursor: namePie ? 'default' : 'pointer' }} />)}
                     </Pie>
                   </PieChart>
                 </ResponsiveContainer>
@@ -987,8 +997,8 @@ export default function StatsPage() {
               {/* 자산·부채: 그룹별·자산명별 현황 (추이 구역의 목록을 원형 그래프 아래에 둠) */}
               {isBalance && <div ref={setTrendListSlot} />}
 
-              {/* 자산·부채: 그룹 → 계좌 */}
-              {isBalance && (
+              {/* 자산·부채: 그룹 → 계좌 (자산명별로 볼 때는 위의 자산명별 현황이 대신함) */}
+              {isBalance && !namePie && (
                 <>
                   <ul className="divide-y divide-gray-100 dark:divide-gray-800">
                     {balGroups.map((g, i) => {
