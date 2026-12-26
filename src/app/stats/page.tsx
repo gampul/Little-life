@@ -496,6 +496,8 @@ export default function StatsPage() {
   }, [periodTx]);
 
   const isBalance = kind === 'asset' || kind === 'debt';
+  // 추이 구역(AssetTrend)의 현황 목록을 원형 그래프 아래에 그리기 위한 자리
+  const [trendListSlot, setTrendListSlot] = useState<HTMLDivElement | null>(null);
   const cats = useMemo(() => (isBalance ? [] : groupByCategory(periodTx.filter((t) => t.kind === kind))), [periodTx, kind, isBalance]);
 
   // ── 자산·부채: 전체 거래를 한 번 받아 두고, 보고 있는 기간의 끝 시점 잔액을 화면에서 계산 ──
@@ -916,6 +918,7 @@ export default function StatsPage() {
                   month={month}
                   colorAt={(i) => toneColor(tone, i, 8)}
                   onPick={pickMonth}
+                  listSlot={trendListSlot}
                 />
               )}
 
@@ -971,6 +974,9 @@ export default function StatsPage() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
+
+              {/* 자산·부채: 그룹별·자산명별 현황 (추이 구역의 목록을 원형 그래프 아래에 둠) */}
+              {isBalance && <div ref={setTrendListSlot} />}
 
               {/* 자산·부채: 그룹 → 계좌 */}
               {isBalance && (
