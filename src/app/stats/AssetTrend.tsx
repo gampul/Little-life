@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPeriodTransactions, financeKeys, type BalanceRow, type PeriodTxRow } from '../../lib/financeQueries';
@@ -12,7 +12,7 @@ import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../ass
 /**
  * 통계 › 자산·부채 탭의 "그룹별 · 자산명별 추이"
  * - 그룹별: 자산 화면의 그룹 단위로 쌓은 막대
- * - 자산명별: 같은 자산명의 계좌를 그룹과 상관없이 합친 꺾은선 (예: S&P500 1호~5호 → S&P500)
+ * - 자산명별: 같은 자산명의 계좌를 그룹과 상관없이 합쳐 그룹별과 같은 모양(쌓은 막대)으로 (예: S&P500 1호~5호 → S&P500)
  * - 가로축은 화면의 보기 단위를 따름 — 월간·연간: 그 해 1~12월 말 잔액 / 전체 누적: 첫 기록이 있는 해 ~ 올해 말 잔액
  * 전체 거래(balRows)를 한 번 훑어 시점별 계좌 잔액을 만들고 화면에서 묶어 셈 (DB 변경 없음)
  */
@@ -20,7 +20,7 @@ import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../ass
 type Mode = 'month' | 'year' | 'all';
 type Dim = 'group' | 'name';
 
-/** 그래프에 따로 그리는 계열 수 (나머지는 "그 외"로 합침 / 선 그래프에서는 생략) */
+/** 그래프에 따로 그리는 계열 수 (나머지는 "그 외"로 합침) */
 const TOP = 6;
 
 /**
@@ -428,37 +428,11 @@ export function AssetTrend({
   const chartData = axis.points.map((p, j) => {
     const row: Record<string, number | string | null> = { label: p.label };
     top.forEach((s, k) => { row[`s${k}`] = s.vals[j + 1]; });
-    if (dim === 'group' && rest.length > 0) row.rest = p.started ? rest.reduce((t, s) => t + (s.vals[j + 1] ?? 0), 0) : null;
+    if (rest.length > 0) row.rest = p.started ? rest.reduce((t, s) => t + (s.vals[j + 1] ?? 0), 0) : null;
     return row;
   });
   const restColor = REST_COLOR;
 
-  // 자산명별: 한두 계열만 유난히 크면(부동산 등) 나머지 선이 바닥에 붙어 안 보임
-  // → 눈금은 나머지 계열에 맞추고, 큰 계열은 눈금 위쪽에 물결 표시로 잘라 그린 뒤 실제 금액을 적음
-  const lineCut = (() => {
-    if (dim !== 'name' || top.length < 3) return null;
-    const peaks = top.map((s) => Math.max(...s.vals.slice(1).map((v) => v ?? 0)));
-    const order = peaks.map((v, k) => ({ v, k })).sort((a, b) => b.v - a.v);
-    // 큰 쪽부터 보다가 바로 아래 계열의 2.5배를 넘는 자리에서 자름 (큰 계열은 최대 2개, 남는 계열은 2개 이상)
-    let n = 0;
-    for (let i = 0; i < Math.min(2, order.length - 2); i++) {
-      if (order[i + 1].v > 0 && order[i].v > order[i + 1].v * 2.5) n = i + 1;
-    }
-    if (n === 0) return null;
-    const want = order[n].v * 1.15;
-    const unit = 10 ** Math.floor(Math.log10(want));
-    const cap = ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * unit >= want) ?? 10) * unit;
-    // 잘린 계열을 그릴 높이 — 눈금 위쪽 여백에 서로 겹치지 않게
-    const cut = new Map(order.slice(0, n).map((o, i) => [o.k, cap * (1.2 - i * 0.07)]));
-    return { cap, cut, top: cap * 1.3 };
-  })();
-  const lineData = lineCut
-    ? chartData.map((row) => {
-      const next = { ...row };
-      for (const [k, y] of lineCut.cut) if (row[`s${k}`] !== null && row[`s${k}`] !== undefined) next[`s${k}`] = y;
-      return next;
-    })
-    : chartData;
   const filterName = groupFilter ? groupSeries.find((g) => g.key === groupFilter)?.label ?? null : null;
 
   // 현황 목록 — 통계 화면이 자리(listSlot)를 주면 그곳(원형 그래프 아래)에 그림
@@ -489,9 +463,7 @@ export function AssetTrend({
             >
               <span
                 className="h-3 w-3 shrink-0 rounded-[4px]"
-                style={dim === 'name' && k < TOP && k >= 2
-                  ? { backgroundImage: `repeating-linear-gradient(90deg, ${color} 0 ${k >= 4 ? 2 : 4}px, transparent 0 ${k >= 4 ? 4 : 6}px)` }
-                  : { backgroundColor: color }}
+                style={{ backgroundColor: color }}
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1">
@@ -573,94 +545,27 @@ export function AssetTrend({
           <p className="mt-1 text-[11px] text-gray-400">
             {dim === 'group'
               ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}의 내역`
-              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액${series.length > TOP ? ` · 금액이 큰 ${TOP}개` : ''}${lineCut ? ' · 유난히 큰 금액은 물결 표시로 잘랐어요' : ''}`}
+              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}의 내역`}
           </p>
           <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
-            <HitLayer count={axis.points.length} band={dim === 'group'} right={dim === 'group' ? 0 : 8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
+            <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
             <ResponsiveContainer width="100%" height="100%">
-              {dim === 'group' ? (
-                <BarChart data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
-                  <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={axisTick} />
-                  <YAxis width={40} tickLine={false} axisLine={false} tickCount={4} tick={yTick} tickFormatter={(v: number) => shortWon(v)} />
-                  {[...top.map((s, k) => ({ dataKey: `s${k}`, color: colorAt(k), id: s.key })), ...(rest.length > 0 ? [{ dataKey: 'rest', color: restColor, id: 'rest' }] : [])].map((b) => (
-                    <Bar
-                      key={b.id}
-                      dataKey={b.dataKey}
-                      stackId="a"
-                      fill={b.color}
-                      isAnimationActive={false}
-                    >
-                      {chartData.map((_, j) => <Cell key={j} fillOpacity={mode === 'month' && j !== sel ? 0.45 : 1} />)}
-                    </Bar>
-                  ))}
-                </BarChart>
-              ) : (
-                <LineChart data={lineData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
-                  <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} padding={{ left: 8, right: 8 }} tick={axisTick} />
-                  <YAxis
-                    width={40}
-                    tickLine={false}
-                    axisLine={false}
-                    tickCount={4}
-                    domain={lineCut ? [0, lineCut.top] : [0, 'auto']}
-                    ticks={lineCut ? [0, lineCut.cap / 2, lineCut.cap] : undefined}
-                    tick={yTick}
-                    tickFormatter={(v: number) => shortWon(v)}
-                  />
-                  {/* 눈금이 끊기는 자리 — 물결 두 줄 */}
-                  {lineCut && (
-                    <ReferenceArea
-                      y1={lineCut.cap * 1.03}
-                      y2={lineCut.cap * 1.09}
-                      strokeOpacity={0}
-                      shape={(b: { x?: number; y?: number; width?: number; height?: number }) => {
-                        const x = Number(b.x) || 0, y = Number(b.y) || 0, w = Number(b.width) || 0, h = Number(b.height) || 0;
-                        if (w <= 0) return <g />;
-                        const n = Math.max(4, Math.round(w / 14));
-                        const seg = w / n;
-                        const wave = (yy: number) => `M${x},${yy}` + Array.from({ length: n }, (_, i) => `q${seg / 2},${i % 2 ? 3 : -3} ${seg},0`).join('');
-                        return (
-                          <g aria-hidden="true">
-                            <rect x={x} y={y} width={w} height={h} className="fill-[rgb(254,252,247)] dark:fill-gray-900" />
-                            <path d={wave(y)} fill="none" stroke="#9ca3af" strokeWidth={1.2} strokeLinecap="round" />
-                            <path d={wave(y + h)} fill="none" stroke="#9ca3af" strokeWidth={1.2} strokeLinecap="round" />
-                          </g>
-                        );
-                      }}
-                    />
-                  )}
-                  {top.map((s, k) => (
-                    <Line
-                      key={s.key}
-                      dataKey={`s${k}`}
-                      type="monotone"
-                      stroke={colorAt(k)}
-                      strokeWidth={1.8}
-                      strokeLinecap="round"
-                      // 색만으로 구분하지 않게 뒤쪽 계열은 점선
-                      strokeDasharray={k >= 4 ? '2 4' : k >= 2 ? '6 4' : undefined}
-                      isAnimationActive={false}
-                      activeDot={false}
-                      // 잘린 계열은 고른 시점에 실제 금액을 적음
-                      dot={lineCut?.cut.has(k)
-                        ? (p: { cx?: number; cy?: number; index?: number }) => {
-                          if (p.index !== sel || p.cx === undefined || p.cy === undefined) return <g key={p.index} />;
-                          return (
-                            <g key={p.index}>
-                              <circle cx={p.cx} cy={p.cy} r={3} fill={colorAt(k)} />
-                              <text x={p.cx + (sel < axis.points.length / 2 ? 6 : -6)} y={p.cy - 5} textAnchor={sel < axis.points.length / 2 ? 'start' : 'end'} fontSize={10} fontWeight={600} className="fill-gray-700 dark:fill-gray-200">
-                                {s.label} {shortWon(s.vals[sel + 1] ?? 0)}
-                              </text>
-                            </g>
-                          );
-                        }
-                        : false}
-                    />
-                  ))}
-                </LineChart>
-              )}
+              <BarChart data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
+                <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
+                <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={axisTick} />
+                <YAxis width={40} tickLine={false} axisLine={false} tickCount={4} tick={yTick} tickFormatter={(v: number) => shortWon(v)} />
+                {[...top.map((s, k) => ({ dataKey: `s${k}`, color: colorAt(k), id: s.key })), ...(rest.length > 0 ? [{ dataKey: 'rest', color: restColor, id: 'rest' }] : [])].map((b) => (
+                  <Bar
+                    key={b.id}
+                    dataKey={b.dataKey}
+                    stackId="a"
+                    fill={b.color}
+                    isAnimationActive={false}
+                  >
+                    {chartData.map((_, j) => <Cell key={j} fillOpacity={mode === 'month' && j !== sel ? 0.45 : 1} />)}
+                  </Bar>
+                ))}
+              </BarChart>
             </ResponsiveContainer>
           </div>
 
