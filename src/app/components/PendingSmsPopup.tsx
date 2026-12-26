@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconChevronDown, IconCreditCard, IconX } from '@tabler/icons-react';
 import { getSupabase } from '../../lib/supabase';
 import { useAuth } from './AuthProvider';
+import { AssetPickerList, buildAssetOptions, mostUsedAsset, type AssetGroupData } from '../ledger/components/AssetPicker';
+import type { AssetCategory, AssetMapping } from '../assets/assetGroups';
 import type { PendingTransaction, TransactionType } from '../../types/pending_transaction';
 
 interface PendingSmsPopupProps {
@@ -14,6 +16,8 @@ interface PendingSmsPopupProps {
     /** 세부 분류 (없으면 null) */
     sub_category: string | null;
     asset: string;
+    /** 이체일 때 입금 자산 */
+    transfer_asset?: string | null;
     memo: string;
     amount: number;
   }) => Promise<void>;
@@ -49,13 +53,15 @@ interface CategoryRow {
 }
 
 interface UsedRow {
+  asset: string | null;
+  transfer_asset: string | null;
   category: string | null;
   sub_category: string | null;
   transaction_type: string;
 }
 
-/** 카드 결제 알림의 기본 결제수단 — 이 이름으로 시작하는 자산 (체크카드 출금 계좌) */
-const DEFAULT_ASSET_PREFIX = '우리은행';
+/** 같은 발신자(카드사)의 지난 등록을 몇 건까지 보고 기본 자산을 정할지 */
+const SENDER_HISTORY_COUNT = 10;
 
 const TYPES: { key: TransactionType; label: string; active: string }[] = [
   { key: 'expense', label: '지출', active: 'bg-white dark:bg-gray-700 text-red-600 dark:text-red-400 shadow-sm' },
@@ -105,10 +111,34 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/** 자산 고르기 칸 — 누르면 선택판이 열림. 긴 이름도 두 줄까지 다 보이게 */
+function AssetField({ label, value, placeholder, onOpen }: { label: string; value: string; placeholder: string; onOpen: () => void }) {
+  return (
+    <div className="min-w-0">
+      <span className="mb-1 block text-[12px] font-medium text-gray-500 dark:text-gray-400">{label}</span>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onOpen(); }}
+        aria-haspopup="dialog"
+        className={`${inputCls} flex min-h-[42px] items-center gap-2 text-left`}
+      >
+        <span className={`min-w-0 flex-1 break-all line-clamp-2 ${value ? 'font-medium' : 'text-gray-400'}`}>{value || placeholder}</span>
+        <IconChevronDown size={16} className="shrink-0 text-gray-400" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll, onDismiss, remaining = 1 }: PendingSmsPopupProps) {
   const { user: authUser } = useAuth();
   const [type, setType] = useState<TransactionType | null>(item.transaction_type ?? null);
   const [selectedAsset, setSelectedAsset] = useState<string>('');
+  /** 이체일 때 입금 자산 */
+  const [transferAsset, setTransferAsset] = useState<string>('');
+  /** 열려 있는 자산 선택판 (없으면 null) */
+  const [picker, setPicker] = useState<'asset' | 'transfer' | null>(null);
+  // 사용자가 자산을 직접 고른 뒤에는 기본값으로 덮어쓰지 않는다
+  const assetTouchedRef = useRef(false);
   const [place, setPlace] = useState<string>(item.item_name ?? '');
   const [note, setNote] = useState<string>(() => splitNote(item));
   const [amount, setAmount] = useState<number>(() => Number(item.amount ?? 0));
@@ -118,6 +148,10 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
 
   const [assetList, setAssetList] = useState<AssetBalance[]>([]);
   const [assetsLoaded, setAssetsLoaded] = useState(false);
+  // 자산 화면의 그룹·순서·숨김 설정 — 선택판을 자산 화면과 같은 모양으로
+  const [assetGroupData, setAssetGroupData] = useState<AssetGroupData>({ categories: [], mappings: [] });
+  /** 같은 발신자의 지난 알림을 주로 어느 자산으로 등록했는지 (undefined = 아직 찾는 중, '' = 기록 없음) */
+  const [senderAsset, setSenderAsset] = useState<string | undefined>(undefined);
 
   const isDividend = item.parsed_data?.kind === 'dividend';
   const suggestedSub =
@@ -137,8 +171,17 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
       if (!supabase) { setAssetsLoaded(true); return; }
       const user = authUser;
       if (!user) return; // 로그인 확인되면 다시 시도
-      const { data, error } = await supabase.rpc('get_asset_balances', { p_user_id: user.id });
+      const [{ data, error }, groupRes, mapRes] = await Promise.all([
+        supabase.rpc('get_asset_balances', { p_user_id: user.id }),
+        supabase.from('asset_categories').select('id, name, type, sort_order').eq('user_id', user.id).order('sort_order'),
+        supabase.from('asset_category_mappings').select('asset_name, category_id, is_hidden, sort_order').eq('user_id', user.id),
+      ]);
       if (!error && data) setAssetList(data);
+      // 그룹 설정을 못 읽어도 선택판은 이름 자동 분류로 보임
+      setAssetGroupData({
+        categories: (groupRes.data ?? []) as AssetCategory[],
+        mappings: (mapRes.data ?? []) as AssetMapping[],
+      });
       setAssetsLoaded(true);
     };
     load();
@@ -161,7 +204,7 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
       for (let off = 0; off < 5000; off += 1000) {
         const { data: page, error: uErr } = await supabase
           .from('transactions')
-          .select('category, sub_category, transaction_type')
+          .select('asset, transfer_asset, category, sub_category, transaction_type')
           .eq('user_id', authUser.id)
           .gte('date', since)
           .order('date', { ascending: false })
@@ -228,8 +271,59 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     return subCategory && !subs.includes(subCategory) ? [subCategory, ...subs] : subs;
   }, [categoryOptions, category, subCategory]);
 
-  const assets = useMemo(() => assetList.filter((a) => !a.is_debt), [assetList]);
-  const debts = useMemo(() => assetList.filter((a) => a.is_debt), [assetList]);
+  // 자산 선택판 목록 — 가계부 거래 입력 폼과 같은 그룹·순서·자주 쓰는 자산
+  const assetOptions = useMemo(() => buildAssetOptions(assetList, usedRows, assetGroupData), [assetList, usedRows, assetGroupData]);
+
+  // 같은 발신자(카드사)의 지난 알림을 어느 자산으로 등록했는지 — 최근 몇 건 중 가장 많이 고른 자산
+  // (체크카드는 출금 계좌, 신용카드는 카드 계좌처럼 카드사마다 다르게 쓰는 것을 그대로 따라감)
+  useEffect(() => {
+    const supabase = getSupabase();
+    const sender = (item.sender ?? '').trim();
+    if (!supabase || isDividend || !sender) { setSenderAsset(''); return; }
+    if (!authUser) return;
+    let alive = true;
+    setSenderAsset(undefined);
+    const load = async () => {
+      let found = '';
+      try {
+        const { data: past } = await supabase
+          .from('pending_transactions')
+          .select('transaction_date, transaction_time, amount')
+          .eq('user_id', authUser.id)
+          .eq('status', 'confirmed')
+          .eq('sender', sender)
+          .not('transaction_date', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(SENDER_HISTORY_COUNT);
+        const keys = ((past ?? []) as { transaction_date: string; transaction_time: string | null; amount: number | null }[])
+          // 등록할 때 넣는 날짜와 같은 식 (PendingInbox.handleConfirmPending)
+          .map((p) => ({ at: new Date(`${p.transaction_date}T${p.transaction_time || '00:00:00'}+09:00`).getTime(), amount: Number(p.amount ?? 0) }))
+          .filter((k) => Number.isFinite(k.at));
+        if (keys.length > 0) {
+          const { data: txs } = await supabase
+            .from('transactions')
+            .select('date, amount, asset')
+            .eq('user_id', authUser.id)
+            .in('date', [...new Set(keys.map((k) => new Date(k.at).toISOString()))]);
+          const votes = new Map<string, number>();
+          for (const k of keys) {
+            const tx = ((txs ?? []) as { date: string; amount: number; asset: string | null }[])
+              .find((t) => new Date(t.date).getTime() === k.at && Number(t.amount) === k.amount);
+            const name = (tx?.asset ?? '').trim();
+            if (name) votes.set(name, (votes.get(name) ?? 0) + 1);
+          }
+          // 표가 같으면 더 최근에 고른 쪽 (Map 은 넣은 순서 = 최근 순)
+          found = [...votes.entries()].reduce<[string, number] | null>((best, v) => (!best || v[1] > best[1] ? v : best), null)?.[0] ?? '';
+        }
+      } catch {
+        found = '';
+      }
+      if (alive) setSenderAsset(found);
+    };
+    load();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser, item.id, item.sender]);
 
   // 다른 건으로 넘어갈 때만 초기화
   useEffect(() => {
@@ -239,25 +333,36 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     setAmount(Number(item.amount ?? 0));
     setShowRawSms(false);
     setSelectedAsset('');
+    setTransferAsset('');
+    setPicker(null);
+    assetTouchedRef.current = false;
     setCategory(item.category ?? '');
     setSubCategory(suggestedSub);
     categoryTouchedRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
-  // 결제수단 기본값: 카드 결제는 우리은행 계좌, 배당 알림은 서버가 추천한 자산(sender)
-  // 우리은행 계좌가 없으면 예전처럼 발신자(카드사) 이름으로 찾는다
+  // 자산 기본값 (사용자가 고르기 전까지만)
+  // · 배당 알림: 서버가 추천한 자산(sender)
+  // · 카드 알림: 같은 카드사의 지난 알림을 주로 등록한 자산 → 카드사 이름과 같은 자산 → 가장 자주 쓴 자산
   useEffect(() => {
-    if (!assetsLoaded || assetList.length === 0 || selectedAsset) return;
-    const sender = item.sender ?? '';
+    if (assetTouchedRef.current || selectedAsset) return;
+    if (!assetsLoaded || assetOptions.length === 0) return;
+    const sender = (item.sender ?? '').trim();
     const bySender = sender
-      ? assetList.find((a) => sender.includes(a.asset_name) || a.asset_name.includes(sender))
+      ? assetOptions.find((o) => sender.includes(o.name) || o.name.includes(sender))
       : undefined;
-    const byDefault = assetList.find((a) => !a.is_debt && a.asset_name.startsWith(DEFAULT_ASSET_PREFIX));
-    const match = isDividend ? bySender : byDefault ?? bySender;
-    if (match) setSelectedAsset(match.asset_name);
+    if (isDividend) {
+      if (bySender) setSelectedAsset(bySender.name);
+      return;
+    }
+    // 지난 등록 기록·사용 기록을 다 읽은 뒤에 한 번에 정한다 (먼저 온 값으로 굳지 않게)
+    if (senderAsset === undefined || !categoriesLoaded) return;
+    const byHistory = senderAsset ? assetOptions.find((o) => o.name === senderAsset) : undefined;
+    const match = byHistory ?? bySender ?? mostUsedAsset(assetOptions) ?? undefined;
+    if (match) setSelectedAsset(match.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assetsLoaded, assetList, item.id, item.sender]);
+  }, [assetsLoaded, assetOptions, senderAsset, categoriesLoaded, item.id, item.sender]);
 
   // 메모 칸 자동 높이
   useEffect(() => {
@@ -280,13 +385,18 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
     e.stopPropagation();
     if (!type) { alert('거래 유형을 선택해주세요.'); return; }
     if (safeAmount <= 0) { alert('금액을 1원 이상 입력해주세요.'); return; }
+    // 자산을 안 고르면 발신자 이름이 그대로 자산이 되어 없는 계좌가 생겼음 → 반드시 고르게
+    if (!selectedAsset) { alert('자산을 골라주세요.'); setPicker('asset'); return; }
+    if (type === 'transfer' && !transferAsset) { alert('입금 자산을 골라주세요.'); setPicker('transfer'); return; }
+    if (type === 'transfer' && transferAsset === selectedAsset) { alert('출금 자산과 입금 자산이 같아요.'); return; }
     setLoading(true);
     try {
       await onConfirm(item.id, {
         transaction_type: type,
         category: type === 'transfer' ? '자산이체' : category || item.category || '기타',
         sub_category: type === 'transfer' ? null : subCategory || null,
-        asset: selectedAsset || item.sender || 'SMS',
+        asset: selectedAsset,
+        transfer_asset: type === 'transfer' ? transferAsset : null,
         memo,
         amount: safeAmount,
       });
@@ -418,29 +528,25 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="결제수단">
-                <div className="relative">
-                  <select
-                    value={selectedAsset}
-                    onChange={(e) => setSelectedAsset(e.target.value)}
-                    className={`${inputCls} appearance-none pr-8`}
-                  >
-                    <option value="">{assetsLoaded ? item.sender || '선택' : '불러오는 중…'}</option>
-                    {assets.length > 0 && (
-                      <optgroup label="자산">
-                        {assets.map((a) => <option key={a.asset_name} value={a.asset_name}>{a.asset_name}</option>)}
-                      </optgroup>
-                    )}
-                    {debts.length > 0 && (
-                      <optgroup label="부채">
-                        {debts.map((a) => <option key={a.asset_name} value={a.asset_name}>{a.asset_name}</option>)}
-                      </optgroup>
-                    )}
-                  </select>
-                  <IconChevronDown size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                </div>
-              </Field>
+            {/* 자산 — 가계부 거래 입력과 같은 선택판 (자산 화면의 그룹·순서, 검색) */}
+            <div className={type === 'transfer' ? 'grid grid-cols-2 gap-2' : ''}>
+              <AssetField
+                label={type === 'transfer' ? '출금 자산' : type === 'income' ? '입금 자산' : '결제수단'}
+                value={selectedAsset}
+                placeholder={assetsLoaded ? '자산 선택' : '불러오는 중…'}
+                onOpen={() => setPicker('asset')}
+              />
+              {type === 'transfer' && (
+                <AssetField
+                  label="입금 자산"
+                  value={transferAsset}
+                  placeholder={assetsLoaded ? '자산 선택' : '불러오는 중…'}
+                  onOpen={() => setPicker('transfer')}
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-[2fr_3fr] gap-2">
               <Field label="금액">
                 <div className="relative">
                   <input
@@ -454,17 +560,16 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
                   <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400">원</span>
                 </div>
               </Field>
+              <Field label="사용처">
+                <input
+                  type="text"
+                  value={place}
+                  onChange={(e) => setPlace(e.target.value)}
+                  className={inputCls}
+                  placeholder="어디에서 썼나요"
+                />
+              </Field>
             </div>
-
-            <Field label="사용처">
-              <input
-                type="text"
-                value={place}
-                onChange={(e) => setPlace(e.target.value)}
-                className={inputCls}
-                placeholder="어디에서 썼나요"
-              />
-            </Field>
 
             {type !== 'transfer' && (
               <div className={subOptions.length > 0 ? 'grid grid-cols-2 gap-2' : ''}>
@@ -565,6 +670,44 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
           </div>
         </div>
       </div>
+
+      {/* 자산 선택판 — 팝업 위에 뜨는 아래쪽 시트 */}
+      {picker && (
+        <div className="fixed inset-0 z-[210] flex items-end justify-center" onClick={(e) => { e.stopPropagation(); setPicker(null); }}>
+          <div className="absolute inset-0 bg-black/30" />
+          <div
+            className="relative flex h-[88vh] w-full max-w-[412px] flex-col rounded-t-2xl bg-white dark:bg-gray-800"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="자산 선택"
+          >
+            <div className="flex items-center justify-between px-4 pt-3 pb-2">
+              <p className="text-[15px] font-bold text-gray-900 dark:text-white">
+                {picker === 'transfer' ? '입금 자산' : type === 'transfer' ? '출금 자산' : type === 'income' ? '입금 자산' : '결제수단'}
+              </p>
+              <button type="button" onClick={() => setPicker(null)} aria-label="닫기" className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-700">
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4">
+              <AssetPickerList
+                key={picker}
+                options={assetOptions.filter((o) => picker !== 'transfer' || o.name !== selectedAsset)}
+                current={picker === 'transfer' ? transferAsset : selectedAsset}
+                onPick={(name) => {
+                  assetTouchedRef.current = true;
+                  if (picker === 'transfer') setTransferAsset(name);
+                  else {
+                    setSelectedAsset(name);
+                    if (name === transferAsset) setTransferAsset('');
+                  }
+                  setPicker(null);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       <style>{`
         @keyframes popIn {

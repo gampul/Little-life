@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { IconCheck, IconChevronDown, IconSearch, IconX } from '@tabler/icons-react';
+import { IconChevronDown, IconX } from '@tabler/icons-react';
 import { getSupabase } from '../../../lib/supabase';
 import { useAuth } from '../../components/AuthProvider';
-import { hiddenAssetNames, makeAssetSorter, makeGroupResolver, type AssetCategory, type AssetMapping } from '../../assets/assetGroups';
+import type { AssetCategory, AssetMapping } from '../../assets/assetGroups';
+import { AssetPickerList, buildAssetOptions, mostUsedAsset } from './AssetPicker';
 import { categoryIcon } from '../ledgerUtils';
 
 /** 최근 1년 사용 기록 — 자산·분류를 자주 쓴 순서로 보여 주기 위함 */
@@ -183,11 +184,8 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             console.error('자산 로드 실패:', assetError);
           } else {
             setAssets(assetData || []);
-            
-            // 초기 자산 설정 (첫 번째 자산)
-            if (assetData && assetData.length > 0) {
-              setFormData(prev => (prev.asset ? prev : { ...prev, asset: assetData[0].asset_name }));
-            }
+            // 기본 자산은 아래 effect 에서 가장 자주 쓴 자산으로 고름
+            // (여기서 목록 첫 자산을 넣으면 그 값이 굳어 자주 쓴 자산으로 바뀌지 않았음)
           }
         }
       } catch (err) {
@@ -231,40 +229,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
   }, [isOpen, editing?.id]);
 
   // ── 한 화면 선택판용 목록 (자주 쓴 순서) ──
-  const assetOptions = useMemo(() => {
-    const cnt = new Map<string, number>();
-    for (const u of usage) {
-      for (const a of [u.asset, u.transfer_asset]) {
-        const k = (a || '').trim();
-        if (k) cnt.set(k, (cnt.get(k) ?? 0) + 1);
-      }
-    }
-    const info = new Map(assets.map((a) => [a.asset_name.trim(), a]));
-    const names = new Set<string>([...info.keys(), ...cnt.keys()]);
-    // 자산 화면과 같은 그룹·그룹 순서·그룹 안 순서
-    const { groupOf } = makeGroupResolver(assetGroupData.categories, assetGroupData.mappings);
-    const hiddenNames = hiddenAssetNames(assetGroupData.mappings);
-    const sorter = makeAssetSorter(assetGroupData.mappings);
-    return [...names]
-      .map((name) => {
-        const g = groupOf(name);
-        return {
-          name,
-          used: cnt.get(name) ?? 0,
-          balance: Number(info.get(name)?.balance ?? 0),
-          isDebt: !!info.get(name)?.is_debt,
-          groupKey: g.key,
-          groupName: g.name,
-          groupIcon: g.icon,
-          groupOrder: g.order,
-          hidden: hiddenNames.has(name),
-        };
-      })
-      .sort((a, b) =>
-        a.groupOrder - b.groupOrder ||
-        a.groupName.localeCompare(b.groupName, 'ko') ||
-        sorter({ asset_name: a.name, balance: a.balance }, { asset_name: b.name, balance: b.balance }));
-  }, [assets, usage, assetGroupData]);
+  const assetOptions = useMemo(() => buildAssetOptions(assets, usage, assetGroupData), [assets, usage, assetGroupData]);
 
   const categoryOptions = useMemo(() => {
     const dbType = formData.transaction_type === '수입' ? 'income' : 'expense';
@@ -295,13 +260,13 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
     if (!isOpen || editing) return;
     setFormData((prev) => {
       let next = prev;
-      // 기본 자산은 예전처럼 가장 자주 쓴 자산 (목록 순서는 자산 화면과 같아졌지만 기본값은 그대로)
-      const mostUsed = assetOptions.reduce<(typeof assetOptions)[number] | null>((best, o) => (!best || o.used > best.used ? o : best), null);
+      // 기본 자산은 가장 자주 쓴 자산 — 사용 기록까지 다 불러온 뒤에 고른다
+      const mostUsed = isLoadingAssets ? null : mostUsedAsset(assetOptions);
       if (!prev.asset && mostUsed) next = { ...next, asset: mostUsed.name };
       if (prev.transaction_type !== '자산이체' && !prev.category && categoryOptions[0]) next = { ...next, category: categoryOptions[0].name };
       return next;
     });
-  }, [isOpen, editing, assetOptions, categoryOptions]);
+  }, [isOpen, editing, assetOptions, categoryOptions, isLoadingAssets]);
 
   /** 메모에 글을 넣는다 — 비어 있으면 그대로, 내용이 있으면 뒤에 이어 붙임. 줄바꿈은 공백으로(메모는 한 줄로 저장) */
   const addToMemo = (text: string) => {
@@ -610,7 +575,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
                 <IconX size={16} />
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4">
               {picker === 'sms' ? (
                 <ReceivedSmsList
                   userId={authUser?.id ?? null}
@@ -782,157 +747,6 @@ function ReceivedSmsList({ userId, onPick }: { userId: string | null; onPick: (t
           </li>
         ))}
       </ul>
-    </>
-  );
-}
-
-interface AssetOption {
-  name: string;
-  used: number;
-  balance: number;
-  isDebt: boolean;
-  /** 자산 화면의 그룹 */
-  groupKey: string;
-  groupName: string;
-  groupIcon: string;
-  groupOrder: number;
-  /** 자산 화면에서 숨긴 계좌 */
-  hidden: boolean;
-}
-
-/** 검색용: 대소문자·공백 무시 */
-const searchKey = (v: string) => v.toLowerCase().replace(/\s+/g, '');
-
-/** 자주 쓰는 자산으로 따로 보여 줄 개수 */
-const FREQUENT_COUNT = 6;
-
-/**
- * 자산 선택 목록 — 자산 화면과 같은 그룹·같은 순서. 맨 위에 자주 쓰는 자산, 검색.
- * 숨긴 계좌와 1년간 안 쓰고 잔액 0인 계좌는 접어 둠.
- * options 는 이미 그룹 순서 → 그룹 안 순서로 정렬돼 있음.
- */
-function AssetPickerList({ options, current, onPick }: { options: AssetOption[]; current: string; onPick: (name: string) => void }) {
-  const [query, setQuery] = useState('');
-  const [showStale, setShowStale] = useState(false);
-  const q = searchKey(query);
-
-  // 접어 두는 계좌: 자산 화면에서 숨겼거나, 1년간 안 쓰고 잔액 0 (지금 고른 자산은 항상 보임)
-  const isStale = (o: AssetOption) => (o.hidden || (o.used === 0 && o.balance === 0)) && o.name !== current;
-
-  const sections = useMemo(() => {
-    const byGroup = (items: AssetOption[], prefix: string) => {
-      const list: { key: string; title: string; items: AssetOption[] }[] = [];
-      for (const o of items) {
-        let sec = list[list.length - 1];
-        if (!sec || sec.key !== prefix + o.groupKey) {
-          sec = { key: prefix + o.groupKey, title: `${o.groupIcon ? `${o.groupIcon} ` : ''}${o.groupName}`, items: [] };
-          list.push(sec);
-        }
-        sec.items.push(o);
-      }
-      return list;
-    };
-    if (q) {
-      // 검색 중에는 접어 둔 자산까지 모두, 그룹별로
-      return byGroup(options.filter((o) => searchKey(o.name).includes(q)), 'q-');
-    }
-    const live = options.filter((o) => !isStale(o));
-    const frequent = [...live].filter((o) => o.used > 0).sort((a, b) => b.used - a.used).slice(0, FREQUENT_COUNT);
-    return [
-      ...(frequent.length > 0 ? [{ key: 'frequent', title: '자주 쓰는 자산', items: frequent }] : []),
-      ...byGroup(live, 'g-'),
-      ...(showStale ? [{ key: 'stale', title: '숨긴·안 쓰는 자산', items: options.filter(isStale) }] : []),
-    ];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options, q, current, showStale]);
-
-  const staleCount = options.filter(isStale).length;
-  const empty = sections.every((sec) => sec.items.length === 0);
-
-  return (
-    <>
-      {/* 검색 */}
-      <div className="sticky top-0 z-[1] -mx-3 bg-white px-3 pb-2 dark:bg-gray-800">
-        <div className="relative">
-          <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-          <input
-            type="search"
-            inputMode="search"
-            enterKeyHint="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // 엔터로 거래 폼이 저장되지 않게 — 결과가 하나면 그 자산을 고름
-              if (e.key !== 'Enter') return;
-              e.preventDefault();
-              const hits = sections.flatMap((sec) => sec.items);
-              if (q && hits.length === 1) onPick(hits[0].name);
-            }}
-            placeholder="자산 이름 검색"
-            aria-label="자산 이름 검색"
-            className="w-full rounded-xl border border-transparent bg-gray-100 py-2.5 pl-9 pr-9 text-base text-gray-900 outline-none placeholder:text-gray-400 focus:border-blue-400 focus:bg-white dark:bg-gray-700 dark:text-white dark:focus:bg-gray-900 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label="검색어 지우기"
-              className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-gray-400"
-            >
-              <IconX size={15} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {empty && (
-        <p className="py-10 text-center text-sm text-gray-400 dark:text-gray-500">
-          {q ? `'${query.trim()}'에 맞는 자산이 없어요` : '자산이 없어요'}
-        </p>
-      )}
-
-      {sections.map((sec) => (
-        <section key={sec.key} className="mb-3">
-          {sec.title && (
-            <h3 className="mb-1 px-1 text-[12px] font-semibold text-gray-500 dark:text-gray-400">
-              {sec.title} <span className="font-normal tabular-nums text-gray-400 dark:text-gray-500">{sec.items.length}</span>
-            </h3>
-          )}
-          <div className="grid grid-cols-2 gap-1.5">
-            {sec.items.map((o) => {
-              const active = current === o.name;
-              const dim = (o.hidden || (o.used === 0 && o.balance === 0)) && !active;
-              return (
-                <button
-                  key={o.name}
-                  type="button"
-                  onClick={() => onPick(o.name)}
-                  title={o.name}
-                  aria-pressed={active}
-                  className={`flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-left text-[13px] leading-snug break-all ${
-                    active
-                      ? 'bg-gray-900 font-semibold text-white dark:bg-gray-100 dark:text-gray-900'
-                      : `bg-gray-50 dark:bg-gray-700/60 ${dim ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-100'}`
-                  }`}
-                >
-                  <span className="min-w-0 flex-1 line-clamp-2">{o.name}</span>
-                  {/* 접어 둔 구역·검색 결과에서는 숨긴 계좌를 따로 표시 */}
-                  {o.hidden && (
-                    <span className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${active ? 'bg-white/20 dark:bg-gray-900/10' : 'bg-gray-200 text-gray-500 dark:bg-gray-600 dark:text-gray-300'}`}>숨김</span>
-                  )}
-                  {active && <IconCheck size={15} stroke={2.5} className="shrink-0" aria-hidden="true" />}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ))}
-
-      {!q && (staleCount > 0 || showStale) && (
-        <button type="button" onClick={() => setShowStale((v) => !v)} className="w-full py-2 text-center text-[12px] text-gray-500 dark:text-gray-400">
-          {showStale ? '숨긴·안 쓰는 자산 접기' : `숨긴·안 쓰는 자산 ${staleCount}개 더 보기`}
-        </button>
-      )}
     </>
   );
 }

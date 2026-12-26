@@ -104,6 +104,7 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
     category: string;
     sub_category: string | null;
     asset: string;
+    transfer_asset?: string | null;
     memo: string;
     amount: number;
   }) => {
@@ -160,7 +161,8 @@ export default function PendingInbox({ autoOpen }: { autoOpen: boolean }) {
           sub_category: updates.sub_category || null,
           transaction_type: typeKo,
           is_transfer: updates.transaction_type === 'transfer',
-          transfer_asset: null,
+          // 이체는 팝업에서 고른 입금 자산 (예전에는 비어 있어 한쪽 자산만 움직였음)
+          transfer_asset: updates.transaction_type === 'transfer' ? updates.transfer_asset || null : null,
           amount: safeAmount,
           memo: updates.memo || null,
           currency: 'KRW',
