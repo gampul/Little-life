@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { BalanceRow } from '../../lib/financeQueries';
 import { kstMonthStartIso, toKst, won } from '../ledger/ledgerUtils';
@@ -336,6 +336,33 @@ export function AssetTrend({
     return row;
   });
   const restColor = '#c9c5b8';
+
+  // 자산명별: 한두 계열만 유난히 크면(부동산 등) 나머지 선이 바닥에 붙어 안 보임
+  // → 눈금은 나머지 계열에 맞추고, 큰 계열은 눈금 위쪽에 물결 표시로 잘라 그린 뒤 실제 금액을 적음
+  const lineCut = (() => {
+    if (dim !== 'name' || top.length < 3) return null;
+    const peaks = top.map((s) => Math.max(...s.vals.slice(1).map((v) => v ?? 0)));
+    const order = peaks.map((v, k) => ({ v, k })).sort((a, b) => b.v - a.v);
+    // 큰 쪽부터 보다가 바로 아래 계열의 2.5배를 넘는 자리에서 자름 (큰 계열은 최대 2개, 남는 계열은 2개 이상)
+    let n = 0;
+    for (let i = 0; i < Math.min(2, order.length - 2); i++) {
+      if (order[i + 1].v > 0 && order[i].v > order[i + 1].v * 2.5) n = i + 1;
+    }
+    if (n === 0) return null;
+    const want = order[n].v * 1.15;
+    const unit = 10 ** Math.floor(Math.log10(want));
+    const cap = ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * unit >= want) ?? 10) * unit;
+    // 잘린 계열을 그릴 높이 — 눈금 위쪽 여백에 서로 겹치지 않게
+    const cut = new Map(order.slice(0, n).map((o, i) => [o.k, cap * (1.2 - i * 0.07)]));
+    return { cap, cut, top: cap * 1.3 };
+  })();
+  const lineData = lineCut
+    ? chartData.map((row) => {
+      const next = { ...row };
+      for (const [k, y] of lineCut.cut) if (row[`s${k}`] !== null && row[`s${k}`] !== undefined) next[`s${k}`] = y;
+      return next;
+    })
+    : chartData;
   const filterName = groupFilter ? groupSeries.find((g) => g.key === groupFilter)?.label ?? null : null;
 
   return (
@@ -387,7 +414,7 @@ export function AssetTrend({
           <p className="mt-1 text-[11px] text-gray-400">
             {dim === 'group'
               ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요`
-              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액${series.length > TOP ? ` · 금액이 큰 ${TOP}개` : ''}`}
+              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액${series.length > TOP ? ` · 금액이 큰 ${TOP}개` : ''}${lineCut ? ' · 유난히 큰 금액은 물결 표시로 잘랐어요' : ''}`}
           </p>
           <div className="mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
             <ResponsiveContainer width="100%" height="100%">
@@ -411,10 +438,41 @@ export function AssetTrend({
                   ))}
                 </BarChart>
               ) : (
-                <LineChart data={chartData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
+                <LineChart data={lineData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
                   <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
                   <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} padding={{ left: 8, right: 8 }} tick={axisTick} />
-                  <YAxis width={40} tickLine={false} axisLine={false} tickCount={4} domain={[0, 'auto']} tick={yTick} tickFormatter={(v: number) => shortWon(v)} />
+                  <YAxis
+                    width={40}
+                    tickLine={false}
+                    axisLine={false}
+                    tickCount={4}
+                    domain={lineCut ? [0, lineCut.top] : [0, 'auto']}
+                    ticks={lineCut ? [0, lineCut.cap / 2, lineCut.cap] : undefined}
+                    tick={yTick}
+                    tickFormatter={(v: number) => shortWon(v)}
+                  />
+                  {/* 눈금이 끊기는 자리 — 물결 두 줄 */}
+                  {lineCut && (
+                    <ReferenceArea
+                      y1={lineCut.cap * 1.03}
+                      y2={lineCut.cap * 1.09}
+                      strokeOpacity={0}
+                      shape={(b: { x?: number; y?: number; width?: number; height?: number }) => {
+                        const x = Number(b.x) || 0, y = Number(b.y) || 0, w = Number(b.width) || 0, h = Number(b.height) || 0;
+                        if (w <= 0) return <g />;
+                        const n = Math.max(4, Math.round(w / 14));
+                        const seg = w / n;
+                        const wave = (yy: number) => `M${x},${yy}` + Array.from({ length: n }, (_, i) => `q${seg / 2},${i % 2 ? 3 : -3} ${seg},0`).join('');
+                        return (
+                          <g aria-hidden="true">
+                            <rect x={x} y={y} width={w} height={h} className="fill-[rgb(254,252,247)] dark:fill-gray-900" />
+                            <path d={wave(y)} fill="none" stroke="#9ca3af" strokeWidth={1.2} strokeLinecap="round" />
+                            <path d={wave(y + h)} fill="none" stroke="#9ca3af" strokeWidth={1.2} strokeLinecap="round" />
+                          </g>
+                        );
+                      }}
+                    />
+                  )}
                   {top.map((s, k) => (
                     <Line
                       key={s.key}
@@ -427,7 +485,20 @@ export function AssetTrend({
                       strokeDasharray={k >= 4 ? '2 4' : k >= 2 ? '6 4' : undefined}
                       isAnimationActive={false}
                       activeDot={false}
-                      dot={false}
+                      // 잘린 계열은 고른 시점에 실제 금액을 적음
+                      dot={lineCut?.cut.has(k)
+                        ? (p: { cx?: number; cy?: number; index?: number }) => {
+                          if (p.index !== sel || p.cx === undefined || p.cy === undefined) return <g key={p.index} />;
+                          return (
+                            <g key={p.index}>
+                              <circle cx={p.cx} cy={p.cy} r={3} fill={colorAt(k)} />
+                              <text x={p.cx + (sel < axis.points.length / 2 ? 6 : -6)} y={p.cy - 5} textAnchor={sel < axis.points.length / 2 ? 'start' : 'end'} fontSize={10} fontWeight={600} className="fill-gray-700 dark:fill-gray-200">
+                                {s.label} {shortWon(s.vals[sel + 1] ?? 0)}
+                              </text>
+                            </g>
+                          );
+                        }
+                        : false}
                     />
                   ))}
                 </LineChart>
