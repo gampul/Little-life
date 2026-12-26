@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import type { BalanceRow } from '../../lib/financeQueries';
+import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchPeriodTransactions, financeKeys, type BalanceRow, type PeriodTxRow } from '../../lib/financeQueries';
 import { kstMonthStartIso, toKst, won } from '../ledger/ledgerUtils';
 import { makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
 
@@ -32,6 +33,15 @@ export function assetProductName(account: string, productByAccount: Map<string, 
   const stripped = account.trim().replace(/\s+\d{1,2}\s*호$/, '').trim();
   return stripped || account.trim();
 }
+
+export interface NamePieSlice {
+  name: string;
+  value: number;
+  color: string;
+}
+
+/** 그 외로 합친 조각 색 */
+const REST_COLOR = '#c9c5b8';
 
 /** untils(오름차순) 각 시점 이전 거래까지 더한 계좌별 잔액 — 한 번만 훑음. 계산식은 자산 화면과 같음 */
 function snapshots(rows: { ms: number; r: BalanceRow }[], untils: number[], excluded: Set<string>): Map<string, number>[] {
@@ -89,8 +99,9 @@ function Spark({ vals, color }: { vals: (number | null)[]; color: string }) {
 }
 
 export function AssetTrend({
-  balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick, listSlot,
+  userId, balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick, listSlot, onNamePie,
 }: {
+  userId: string;
   balRows: { ms: number; r: BalanceRow }[];
   excluded: Set<string>;
   categories: AssetCategory[];
@@ -101,10 +112,15 @@ export function AssetTrend({
   month: number;
   /** i번째 계열 색 (통계 화면의 색 가족) */
   colorAt: (i: number) => string;
-  /** 막대·점을 눌렀을 때 — 그래프에서 몇 번째 시점인지(1부터) */
+  /** 내역 창의 "이 달(해) 보기" — 그래프에서 몇 번째 시점인지(1부터) */
   onPick: (i: number) => void;
   /** 그룹별·자산명별 현황 목록을 그릴 자리 (없으면 그래프 바로 아래) */
   listSlot?: HTMLElement | null;
+  /**
+   * 자산명별로 보고 있을 때 원형 그래프에 쓸 조각 (추이 그래프와 같은 항목·같은 색, 고른 시점 금액). 그룹별이면 null.
+   * 화면의 원형 그래프가 추이 그래프와 같은 기준을 따르게 하려고 알려 줌
+   */
+  onNamePie?: (slices: NamePieSlice[] | null) => void;
 }) {
   const [dim, setDim] = useState<Dim>('group');
   /** 자산명별에서 한 그룹만 볼 때 그 그룹 key (null = 전체) */
@@ -112,6 +128,9 @@ export function AssetTrend({
   /** 자산명 하나만 크게 볼 때 그 key */
   const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => { setFocus(null); setGroupFilter(null); }, [side]);
+  /** 그래프에서 누른 시점 (그 달·그 해의 전체 내역을 아래에 보여 줌). null = 닫힘 */
+  const [picked, setPicked] = useState<number | null>(null);
+  useEffect(() => { setPicked(null); }, [side, mode, year, dim, groupFilter, focus]);
   // 현황 목록이 원형 그래프 아래에 있을 때, 목록을 눌러 그래프가 바뀌면 그래프가 보이게 위로 올려 줌
   const rootRef = useRef<HTMLElement>(null);
   const reveal = () => {
@@ -202,6 +221,24 @@ export function AssetTrend({
   const series = dim === 'group' ? groupSeries : nameSeries;
   const focused = dim === 'name' && focus ? nameSeries.find((s) => s.key === focus) ?? null : null;
 
+  // 자산명별일 때 원형 그래프 조각 — 추이 그래프와 같은 순서·색 (큰 6개 + 그 외)
+  const namePie = useMemo((): NamePieSlice[] | null => {
+    if (dim !== 'name' || sel < 0) return null;
+    const live = nameSeries.map((s, k) => ({ s, k, v: s.vals[sel + 1] ?? 0 })).filter((x) => x.v > 0);
+    if (live.length === 0) return null;
+    const head = live.filter((x) => x.k < TOP).map((x) => ({ name: x.s.label, value: x.v, color: colorAt(x.k) }));
+    const tail = live.filter((x) => x.k >= TOP);
+    if (tail.length > 0) head.push({ name: `그 외 ${tail.length}개`, value: tail.reduce((t, x) => t + x.v, 0), color: REST_COLOR });
+    return head;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dim, nameSeries, sel]);
+  const namePieKey = namePie ? namePie.map((x) => `${x.name}:${x.value}:${x.color}`).join('|') : '';
+  useEffect(() => {
+    onNamePie?.(namePie);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [namePieKey]);
+  useEffect(() => () => { onNamePie?.(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (sel < 0 || groupSeries.length === 0) return null;
 
   const total = series.reduce((t, s) => t + (s.vals[sel + 1] ?? 0), 0);
@@ -227,8 +264,58 @@ export function AssetTrend({
     return good ? 'text-blue-700 dark:text-blue-400' : 'text-red-700 dark:text-red-400';
   };
 
+  /** 이쪽(자산/부채)에 속하고 조건에 맞는 계좌 이름 — 보고 있는 기간 중 한 번이라도 이쪽 잔액이 있던 계좌 */
+  const accountsOf = (match: (account: string) => boolean): string[] => {
+    const names = new Set<string>();
+    for (const snap of snaps) {
+      for (const [account, balance] of snap) {
+        if (side === 'asset' ? balance <= 0 : balance >= 0) continue;
+        if (match(account)) names.add(account);
+      }
+    }
+    return [...names];
+  };
+
+  /** 그래프에서 누른 시점의 전체 내역 창 */
+  const detailPanel = (j: number, match: (account: string) => boolean, scopeLabel: string) => {
+    const p = axis.points[j];
+    if (!p) return null;
+    const fromMs = j === 0 ? axis.leadMs : axis.points[j - 1].untilMs;
+    const scope = new Set(accountsOf(match));
+    const sum = (snap: Map<string, number>) => {
+      let t = 0;
+      for (const [account, balance] of snap) {
+        if (!scope.has(account)) continue;
+        if (side === 'asset' ? balance > 0 : balance < 0) t += Math.abs(balance);
+      }
+      return t;
+    };
+    return (
+      <PeriodDetails
+        key={`${j}-${scopeLabel}`}
+        userId={userId}
+        title={`${mode === 'all' ? p.long : `${year}년 ${p.long}`} 내역`}
+        scopeLabel={scopeLabel}
+        fromIso={new Date(fromMs).toISOString()}
+        toIso={new Date(p.untilMs).toISOString()}
+        scope={scope}
+        startTotal={sum(snaps[j])}
+        endTotal={sum(snaps[j + 1])}
+        side={side}
+        showYear={mode === 'all'}
+        hasPrev={j > 0}
+        hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
+        onStep={(d) => setPicked(j + d)}
+        onClose={() => setPicked(null)}
+        onGo={() => onPick(j + 1)}
+        goLabel={mode === 'all' ? '이 해 연간 보기' : '이 달 월간 보기'}
+      />
+    );
+  };
+
   // ── 자산명 하나만 크게 ──
   if (focused) {
+    const focusedAccounts = new Set(accountsOf((a) => assetProductName(a, productByAccount) === focused.key && (!groupFilter || resolver.groupOf(a).key === groupFilter)));
     const color = colorAt(Math.max(0, nameSeries.indexOf(focused)));
     const data = axis.points.map((p, j) => ({ label: p.label, v: focused.vals[j + 1] }));
     const now = focused.vals[sel + 1] ?? 0;
@@ -255,9 +342,9 @@ export function AssetTrend({
           </span>
         </div>
         <p className="text-[11px] text-gray-400">
-          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액
+          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액 · 그래프를 누르면 그 {mode === 'all' ? '해' : '달'}의 내역
         </p>
-        <div className="mt-1 h-[180px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
+        <div className="relative mt-1 h-[180px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={data} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
@@ -284,15 +371,15 @@ export function AssetTrend({
                       stroke={color}
                       strokeWidth={on ? 2 : 0}
                       className={on ? 'fill-[rgb(254,252,247)] dark:fill-gray-900' : 'fill-transparent'}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => onPick((p.index ?? 0) + 1)}
                     />
                   );
                 }}
               />
             </AreaChart>
           </ResponsiveContainer>
+          <HitLayer count={axis.points.length} band={false} right={8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
         </div>
+        {picked !== null && detailPanel(picked, (a) => focusedAccounts.has(a), focused.label)}
 
         {yearRows.length > 0 && (
           <>
@@ -344,7 +431,7 @@ export function AssetTrend({
     if (dim === 'group' && rest.length > 0) row.rest = p.started ? rest.reduce((t, s) => t + (s.vals[j + 1] ?? 0), 0) : null;
     return row;
   });
-  const restColor = '#c9c5b8';
+  const restColor = REST_COLOR;
 
   // 자산명별: 한두 계열만 유난히 크면(부동산 등) 나머지 선이 바닥에 붙어 안 보임
   // → 눈금은 나머지 계열에 맞추고, 큰 계열은 눈금 위쪽에 물결 표시로 잘라 그린 뒤 실제 금액을 적음
@@ -485,10 +572,11 @@ export function AssetTrend({
         <>
           <p className="mt-1 text-[11px] text-gray-400">
             {dim === 'group'
-              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요`
+              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}의 내역`
               : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액${series.length > TOP ? ` · 금액이 큰 ${TOP}개` : ''}${lineCut ? ' · 유난히 큰 금액은 물결 표시로 잘랐어요' : ''}`}
           </p>
-          <div className="mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
+          <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
+            <HitLayer count={axis.points.length} band={dim === 'group'} right={dim === 'group' ? 0 : 8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
             <ResponsiveContainer width="100%" height="100%">
               {dim === 'group' ? (
                 <BarChart data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
@@ -502,8 +590,6 @@ export function AssetTrend({
                       stackId="a"
                       fill={b.color}
                       isAnimationActive={false}
-                      onClick={(_d: unknown, i: number) => onPick(i + 1)}
-                      style={{ cursor: 'pointer' }}
                     >
                       {chartData.map((_, j) => <Cell key={j} fillOpacity={mode === 'month' && j !== sel ? 0.45 : 1} />)}
                     </Bar>
@@ -578,9 +664,184 @@ export function AssetTrend({
             </ResponsiveContainer>
           </div>
 
+          {picked !== null && detailPanel(picked, (a) => !groupFilter || dim === 'group' || resolver.groupOf(a).key === groupFilter, dim === 'name' && filterName ? filterName : `${sideLabel} 전체`)}
+
           {listSlot ? createPortal(statusList, listSlot) : statusList}
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * 그래프 위에 덮는 누르는 자리 — 누른 가로 위치에서 가장 가까운 시점을 고름.
+ * band: 막대 그래프(칸이 같은 너비) / 아니면 선 그래프(첫 점·끝 점이 양 끝에서 8px 안쪽)
+ */
+function HitLayer({
+  count, band, right, picked, enabled, labelOf, onPick,
+}: {
+  count: number;
+  band: boolean;
+  /** 그래프 오른쪽 여백(px) */
+  right: number;
+  picked: number | null;
+  enabled: (j: number) => boolean;
+  labelOf: (j: number) => string;
+  onPick: (j: number) => void;
+}) {
+  const indexAt = (x: number, w: number) => {
+    const raw = band ? Math.floor((x / w) * count) : Math.round(((x - 8) / Math.max(1, w - 16)) * (count - 1));
+    return Math.min(count - 1, Math.max(0, raw));
+  };
+  const frac = picked === null ? 0 : band ? picked / count : count > 1 ? picked / (count - 1) : 0;
+  return (
+    <div
+      // 눈금 글자(왼쪽 40px)를 뺀 그림 영역 전체
+      className="absolute inset-y-0 left-10 z-[1] cursor-pointer"
+      style={{ right }}
+      role="group"
+      aria-label="시점을 눌러 그 기간의 내역 보기"
+      onClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        const j = indexAt(e.clientX - box.left, box.width);
+        if (enabled(j)) onPick(j);
+      }}
+    >
+      {picked !== null && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-2 bottom-[30px] bg-gray-900/[0.07] dark:bg-white/10"
+          style={band
+            ? { left: `${frac * 100}%`, width: `${100 / count}%` }
+            : { left: `calc(8px + (100% - 16px) * ${frac} - 10px)`, width: 20, borderRadius: 6 }}
+        />
+      )}
+      {/* 화면 낭독기·키보드용: 시점마다 보이지 않는 버튼 */}
+      <span className="sr-only">
+        {Array.from({ length: count }, (_, j) => enabled(j) && (
+          <button key={j} type="button" onClick={(e) => { e.stopPropagation(); onPick(j); }}>{labelOf(j)} 내역 보기</button>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+/** 처음에 보여 주는 내역 줄 수 (더 보기로 전부) */
+const DETAIL_FIRST = 60;
+
+/** 그래프에서 누른 달(해)의 전체 내역 — 보고 있는 계좌들에 들어오고 나간 거래 */
+function PeriodDetails({
+  userId, title, scopeLabel, fromIso, toIso, scope, startTotal, endTotal, side, showYear, hasPrev, hasNext, onStep, onClose, onGo, goLabel,
+}: {
+  userId: string;
+  title: string;
+  scopeLabel: string;
+  fromIso: string;
+  toIso: string;
+  /** 보고 있는 계좌 이름 */
+  scope: Set<string>;
+  startTotal: number;
+  endTotal: number;
+  side: 'asset' | 'debt';
+  showYear: boolean;
+  hasPrev: boolean;
+  hasNext: boolean;
+  onStep: (d: -1 | 1) => void;
+  onClose: () => void;
+  onGo: () => void;
+  goLabel: string;
+}) {
+  const [all, setAll] = useState(false);
+  const q = useQuery({
+    queryKey: financeKeys.periodTx(userId, fromIso, toIso),
+    queryFn: () => fetchPeriodTransactions(userId, fromIso, toIso),
+  });
+  const scopeKey = [...scope].sort().join('\n');
+  const rows = useMemo(() => {
+    const list: { r: PeriodTxRow; effect: number; moved: boolean }[] = [];
+    for (const r of q.data ?? []) {
+      const a = (r.asset ?? '').trim(), b = (r.transfer_asset ?? '').trim();
+      const inA = scope.has(a), inB = !!b && scope.has(b);
+      if (!inA && !inB) continue;
+      const amt = Number(r.amount) || 0;
+      // 보고 있는 계좌들의 잔액이 얼마나 움직였는지 (그 안에서 옮긴 이체는 0)
+      let effect = 0;
+      if (r.transaction_type === '수입') effect = inA ? amt : 0;
+      else if (r.transaction_type === '지출') effect = inA ? -amt : 0;
+      else if (r.transaction_type === '자산이체') effect = (inB ? amt : 0) - (inA ? amt : 0);
+      list.push({ r, effect, moved: r.transaction_type === '자산이체' && inA && inB });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data, scopeKey]);
+  const delta = endTotal - startTotal;
+  const shown = all ? rows : rows.slice(0, DETAIL_FIRST);
+  const dateLabel = (iso: string) => {
+    const k = toKst(iso);
+    const md = `${k.getUTCMonth() + 1}.${String(k.getUTCDate()).padStart(2, '0')}`;
+    return showYear ? `${String(k.getUTCFullYear()).slice(2)}.${md}` : md;
+  };
+  return (
+    <div className="mt-2 rounded-xl border border-gray-200 bg-white/70 px-3 py-2.5 dark:border-gray-700 dark:bg-gray-800/60" role="region" aria-label={title}>
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={() => onStep(-1)} disabled={!hasPrev} aria-label="이전 기간" className="flex h-8 w-7 items-center justify-center text-gray-500 disabled:opacity-25">
+          <IconChevronLeft size={16} />
+        </button>
+        <span className="min-w-0 flex-1 truncate text-center text-[13.5px] font-semibold text-gray-900 dark:text-gray-100">{title}</span>
+        <button type="button" onClick={() => onStep(1)} disabled={!hasNext} aria-label="다음 기간" className="flex h-8 w-7 items-center justify-center text-gray-500 disabled:opacity-25">
+          <IconChevronRight size={16} />
+        </button>
+        <button type="button" onClick={onClose} aria-label="내역 닫기" className="flex h-8 w-8 items-center justify-center rounded-full text-gray-400">
+          <IconX size={16} />
+        </button>
+      </div>
+      <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-[11.5px] text-gray-500 dark:text-gray-400">
+        <span className="min-w-0 truncate">{scopeLabel} · 계좌 {scope.size}개{q.data ? ` · ${rows.length}건` : ''}</span>
+        <span className="tabular-nums">
+          {shortWon(startTotal)} → <span className="font-medium text-gray-800 dark:text-gray-100">{shortWon(endTotal)}</span>
+          <span className="ml-1.5">({delta > 0 ? '+' : delta < 0 ? '−' : ''}{shortWon(Math.abs(delta))})</span>
+        </span>
+      </div>
+
+      {q.isLoading ? (
+        <div className="mt-2 space-y-1.5">{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800" />)}</div>
+      ) : q.error ? (
+        <p className="py-4 text-center text-[12.5px] text-red-600">내역을 불러오지 못했어요</p>
+      ) : rows.length === 0 ? (
+        <p className="py-4 text-center text-[12.5px] text-gray-400">이 기간에는 거래가 없어요 (잔액 그대로)</p>
+      ) : (
+        <>
+          <ul className="mt-1.5 divide-y divide-gray-100 dark:divide-gray-700/60">
+            {shown.map(({ r, effect, moved }) => {
+              const transfer = r.transaction_type === '자산이체';
+              const main = (r.memo ?? '').trim() || (r.sub_category ?? '').trim() || (r.category ?? '').trim() || r.transaction_type;
+              const where = transfer ? `${r.asset ?? ''} → ${r.transfer_asset ?? ''}` : r.asset ?? '';
+              const cat = transfer ? '이체' : [r.category, r.sub_category].map((v) => (v ?? '').trim()).filter(Boolean).join(' · ');
+              return (
+                <li key={r.id} className="flex items-start gap-2 py-1.5">
+                  <span className="w-[38px] shrink-0 pt-0.5 text-[11px] tabular-nums text-gray-400">{dateLabel(r.date)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-gray-900 dark:text-gray-100">{main}</span>
+                    <span className="block truncate text-[11px] text-gray-400">{[cat, where].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <span className={`shrink-0 pt-0.5 text-[13px] tabular-nums ${moved || effect === 0 ? 'text-gray-400' : effect > 0 ? 'text-blue-700 dark:text-blue-400' : 'text-red-700 dark:text-red-400'}`}>
+                    {moved ? '' : effect > 0 ? '+' : effect < 0 ? '−' : ''}{won(Math.abs(moved ? Number(r.amount) || 0 : effect))}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {rows.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className="mt-1 w-full rounded-lg bg-gray-100 py-2 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+              나머지 {rows.length - shown.length}건 더 보기
+            </button>
+          )}
+        </>
+      )}
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-gray-400">
+        <span>{side === 'asset' ? '＋ 들어온 돈 · − 나간 돈' : '계좌 잔액 기준: − 는 부채가 늘어난 거래'} · 회색은 안에서 옮긴 이체</span>
+        <button type="button" onClick={onGo} className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-gray-600 underline underline-offset-2 dark:text-gray-300">{goLabel}</button>
+      </div>
+    </div>
   );
 }

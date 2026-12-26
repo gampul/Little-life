@@ -17,6 +17,7 @@ export const financeKeys = {
   statsAll: (userId: string) => [...FINANCE_KEY, 'stats-all', userId] as const,
   assets: (userId: string) => [...FINANCE_KEY, 'assets', userId] as const,
   balanceRows: (userId: string) => [...FINANCE_KEY, 'balance-rows', userId] as const,
+  periodTx: (userId: string, fromIso: string, toIso: string) => [...FINANCE_KEY, 'period-tx', userId, fromIso, toIso] as const,
   categoryHistory: (userId: string, type: string, category: string) => [...FINANCE_KEY, 'category-history', userId, type, category] as const,
 };
 
@@ -140,6 +141,40 @@ export async function fetchAssets(userId: string): Promise<AssetsData> {
     categories: (catRes.data ?? []) as AssetsData['categories'],
     mappings: (mapRes.data ?? []) as AssetsData['mappings'],
   };
+}
+
+export interface PeriodTxRow {
+  id: string;
+  date: string;
+  transaction_type: string;
+  category: string | null;
+  sub_category: string | null;
+  amount: number;
+  asset: string | null;
+  transfer_asset: string | null;
+  memo: string | null;
+}
+
+/** 통계(자산·부채 추이)용 — 한 기간(from 이상 to 미만)의 모든 거래 내역. 수입·지출·자산이체·잔액수정 모두 */
+export async function fetchPeriodTransactions(userId: string, fromIso: string, toIso: string): Promise<PeriodTxRow[]> {
+  const supabase = client();
+  const all: PeriodTxRow[] = [];
+  const PAGE = 1000;
+  for (let off = 0; off < 20000; off += PAGE) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, date, transaction_type, category, sub_category, amount, asset, transfer_asset, memo')
+      .eq('user_id', userId)
+      .gte('date', fromIso)
+      .lt('date', toIso)
+      .order('date', { ascending: false })
+      .order('id', { ascending: false })
+      .range(off, off + PAGE - 1);
+    if (error) throw error;
+    all.push(...((data ?? []) as PeriodTxRow[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }
 
 export interface BalanceRow {
