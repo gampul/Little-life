@@ -550,11 +550,12 @@ export function AssetTrend({
           <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
             <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
+              {/* 기준·그룹 칩이 바뀌면 그래프를 새로 그림 — 남아 있던 "그 외" 막대가 맨 아래로 쌓이는 것을 막음 (쌓는 순서 = 막대가 처음 그려진 순서) */}
+              <BarChart key={`${dim}|${groupFilter ?? ''}|${top.length}|${rest.length > 0}`} data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
                 <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.07} />
                 <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={axisTick} />
                 <YAxis width={40} tickLine={false} axisLine={false} tickCount={4} tick={yTick} tickFormatter={(v: number) => shortWon(v)} />
-                {[...top.map((s, k) => ({ dataKey: `s${k}`, color: colorAt(k), id: s.key })), ...(rest.length > 0 ? [{ dataKey: 'rest', color: restColor, id: 'rest' }] : [])].map((b) => (
+                {[...top.map((_s, k) => ({ dataKey: `s${k}`, color: colorAt(k), id: `s${k}` })), ...(rest.length > 0 ? [{ dataKey: 'rest', color: restColor, id: 'rest' }] : [])].map((b) => (
                   <Bar
                     key={b.id}
                     dataKey={b.dataKey}
