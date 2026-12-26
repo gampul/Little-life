@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { BalanceRow } from '../../lib/financeQueries';
@@ -88,7 +89,7 @@ function Spark({ vals, color }: { vals: (number | null)[]; color: string }) {
 }
 
 export function AssetTrend({
-  balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick,
+  balRows, excluded, categories, mappings, side, mode, year, month, colorAt, onPick, listSlot,
 }: {
   balRows: { ms: number; r: BalanceRow }[];
   excluded: Set<string>;
@@ -102,6 +103,8 @@ export function AssetTrend({
   colorAt: (i: number) => string;
   /** 막대·점을 눌렀을 때 — 그래프에서 몇 번째 시점인지(1부터) */
   onPick: (i: number) => void;
+  /** 그룹별·자산명별 현황 목록을 그릴 자리 (없으면 그래프 바로 아래) */
+  listSlot?: HTMLElement | null;
 }) {
   const [dim, setDim] = useState<Dim>('group');
   /** 자산명별에서 한 그룹만 볼 때 그 그룹 key (null = 전체) */
@@ -109,6 +112,12 @@ export function AssetTrend({
   /** 자산명 하나만 크게 볼 때 그 key */
   const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => { setFocus(null); setGroupFilter(null); }, [side]);
+  // 현황 목록이 원형 그래프 아래에 있을 때, 목록을 눌러 그래프가 바뀌면 그래프가 보이게 위로 올려 줌
+  const rootRef = useRef<HTMLElement>(null);
+  const reveal = () => {
+    if (!listSlot) return;
+    window.setTimeout(() => rootRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0);
+  };
 
   const sideLabel = side === 'asset' ? '자산' : '부채';
 
@@ -229,7 +238,7 @@ export function AssetTrend({
       : [];
     const peak = Math.max(...yearRows.map((r) => r.v), 1);
     return (
-      <section className="border-b border-gray-200 pt-3 pb-3 dark:border-gray-700" aria-label={`${focused.label} 추이`}>
+      <section ref={rootRef} className="scroll-mt-56 border-b border-gray-200 pt-3 pb-3 dark:border-gray-700" aria-label={`${focused.label} 추이`}>
         <button
           type="button"
           onClick={() => setFocus(null)}
@@ -365,8 +374,71 @@ export function AssetTrend({
     : chartData;
   const filterName = groupFilter ? groupSeries.find((g) => g.key === groupFilter)?.label ?? null : null;
 
+  // 현황 목록 — 통계 화면이 자리(listSlot)를 주면 그곳(원형 그래프 아래)에 그림
+  const statusList = (
+    <div className={listSlot ? 'border-b border-gray-200 pt-3 pb-2 dark:border-gray-700' : ''}>
+    <div className="mt-1 flex items-baseline justify-between text-[11px] text-gray-400">
+      <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
+        {dim === 'group' ? '그룹별 현황' : `자산명별 현황${filterName ? ` · ${filterName}` : ''}`}
+      </span>
+      <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 자산명별' : '누르면 그 자산명만'}</span>
+    </div>
+    <ul className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
+      {series.map((s, k) => {
+        const amount = s.vals[sel + 1] ?? 0;
+        const pct = total > 0 ? (amount / total) * 100 : 0;
+        const d = deltaOf(s);
+        const color = k < TOP ? colorAt(k) : restColor;
+        const groupsOf = [...new Set(s.accounts.map((a) => a.group))];
+        return (
+          <li key={s.key}>
+            <button
+              type="button"
+              onClick={() => {
+                if (dim === 'group') { setDim('name'); setGroupFilter(s.key); setFocus(null); } else setFocus(s.key);
+                reveal();
+              }}
+              className="flex min-h-[52px] w-full items-center gap-2.5 px-1 py-2 text-left"
+            >
+              <span
+                className="h-3 w-3 shrink-0 rounded-[4px]"
+                style={dim === 'name' && k < TOP && k >= 2
+                  ? { backgroundImage: `repeating-linear-gradient(90deg, ${color} 0 ${k >= 4 ? 2 : 4}px, transparent 0 ${k >= 4 ? 4 : 6}px)` }
+                  : { backgroundColor: color }}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] text-gray-900 dark:text-gray-100">
+                  {s.icon && <span className="mr-1">{s.icon}</span>}
+                  {s.label}
+                </span>
+                <span className="block truncate text-[11px] text-gray-400">
+                  {dim === 'group'
+                    ? `계좌 ${s.accounts.length}개 · ${pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%`
+                    : `계좌 ${s.accounts.length}개${groupsOf.length ? ` · ${groupsOf.join(', ')}` : ''}`}
+                </span>
+              </span>
+              <Spark vals={s.vals.slice(1)} color={color} />
+              <span className="w-[76px] shrink-0 text-right tabular-nums">
+                <span className="block text-[14px] text-gray-900 dark:text-gray-100">{shortWon(amount)}</span>
+                {d !== null && <span className={`block text-[11px] ${deltaCls(d)}`}>{d === 0 ? '변동 없음' : signed(d)}</span>}
+              </span>
+              <IconChevronRight size={14} className="shrink-0 text-gray-300 dark:text-gray-600" aria-hidden="true" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+    {dim === 'name' && (
+      <p className="mt-1 text-[11px] text-gray-400">
+        자산명은 자산 편집의 “자산명” 칸을 따르고, 비어 있으면 계좌 이름에서 끝의 번호(1호·2호)를 뗀 이름으로 묶어요.
+      </p>
+    )}
+    </div>
+  );
+
   return (
-    <section className="border-b border-gray-200 pt-3 pb-2 dark:border-gray-700" aria-label={`${sideLabel} 그룹별·자산명별 추이`}>
+    <section ref={rootRef} className="scroll-mt-56 border-b border-gray-200 pt-3 pb-2 dark:border-gray-700" aria-label={`${sideLabel} 그룹별·자산명별 추이`}>
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
           {title} {dim === 'group' ? `${sideLabel}그룹별` : '자산명별'} 추이
@@ -506,62 +578,7 @@ export function AssetTrend({
             </ResponsiveContainer>
           </div>
 
-          <div className="mt-1 flex items-baseline justify-between text-[11px] text-gray-400">
-            <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
-              {dim === 'group' ? '그룹별 현황' : `자산명별 현황${filterName ? ` · ${filterName}` : ''}`}
-            </span>
-            <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 자산명별' : '누르면 그 자산명만'}</span>
-          </div>
-          <ul className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
-            {series.map((s, k) => {
-              const amount = s.vals[sel + 1] ?? 0;
-              const pct = total > 0 ? (amount / total) * 100 : 0;
-              const d = deltaOf(s);
-              const color = k < TOP ? colorAt(k) : restColor;
-              const groupsOf = [...new Set(s.accounts.map((a) => a.group))];
-              return (
-                <li key={s.key}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (dim === 'group') { setDim('name'); setGroupFilter(s.key); setFocus(null); } else setFocus(s.key);
-                    }}
-                    className="flex min-h-[52px] w-full items-center gap-2.5 px-1 py-2 text-left"
-                  >
-                    <span
-                      className="h-3 w-3 shrink-0 rounded-[4px]"
-                      style={dim === 'name' && k < TOP && k >= 2
-                        ? { backgroundImage: `repeating-linear-gradient(90deg, ${color} 0 ${k >= 4 ? 2 : 4}px, transparent 0 ${k >= 4 ? 4 : 6}px)` }
-                        : { backgroundColor: color }}
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] text-gray-900 dark:text-gray-100">
-                        {s.icon && <span className="mr-1">{s.icon}</span>}
-                        {s.label}
-                      </span>
-                      <span className="block truncate text-[11px] text-gray-400">
-                        {dim === 'group'
-                          ? `계좌 ${s.accounts.length}개 · ${pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%`
-                          : `계좌 ${s.accounts.length}개${groupsOf.length ? ` · ${groupsOf.join(', ')}` : ''}`}
-                      </span>
-                    </span>
-                    <Spark vals={s.vals.slice(1)} color={color} />
-                    <span className="w-[76px] shrink-0 text-right tabular-nums">
-                      <span className="block text-[14px] text-gray-900 dark:text-gray-100">{shortWon(amount)}</span>
-                      {d !== null && <span className={`block text-[11px] ${deltaCls(d)}`}>{d === 0 ? '변동 없음' : signed(d)}</span>}
-                    </span>
-                    <IconChevronRight size={14} className="shrink-0 text-gray-300 dark:text-gray-600" aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {dim === 'name' && (
-            <p className="mt-1 text-[11px] text-gray-400">
-              자산명은 자산 편집의 “자산명” 칸을 따르고, 비어 있으면 계좌 이름에서 끝의 번호(1호·2호)를 뗀 이름으로 묶어요.
-            </p>
-          )}
+          {listSlot ? createPortal(statusList, listSlot) : statusList}
         </>
       )}
     </section>

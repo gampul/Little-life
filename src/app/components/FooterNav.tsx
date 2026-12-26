@@ -10,7 +10,7 @@ import {
   IconWand,
 } from '@tabler/icons-react';
 import { APP_HORIZONTAL_CONTAINER } from './container';
-import { ASSET_LAST_SECTION_KEY, AssetSectionBar, AssetSectionSpacer, assetSectionOf } from './AssetSectionRail';
+import { ASSET_HOME_HREF, ASSET_LAST_SECTION_KEY, AssetSectionBar, AssetSectionSpacer, assetSectionOf } from './AssetSectionRail';
 
 export interface FooterNavProps {}
 
@@ -18,18 +18,16 @@ export function FooterNav(props: FooterNavProps) {
   const pathname = usePathname();
   const assetSection = assetSectionOf(pathname);
 
-  // Asset 탭은 마지막으로 본 화면(Ledger·통계·자산)으로 — 처음이면 Ledger
-  const [assetHref, setAssetHref] = useState('/ledger');
+  // Asset 탭의 첫 화면은 항상 자산 누적(통계 › 자산 · 전체 누적). Asset 안에 있을 때는 지금 화면 그대로
+  // (예전에는 마지막으로 본 화면으로 열었음 — 기록은 계속 남겨 둠)
+  const [assetHref, setAssetHref] = useState(ASSET_HOME_HREF);
   useEffect(() => {
     if (assetSection) {
       try { localStorage.setItem(ASSET_LAST_SECTION_KEY, assetSection); } catch {}
       setAssetHref(assetSection);
       return;
     }
-    try {
-      const saved = localStorage.getItem(ASSET_LAST_SECTION_KEY);
-      if (saved && assetSectionOf(saved)) setAssetHref(saved);
-    } catch {}
+    setAssetHref(ASSET_HOME_HREF);
   }, [assetSection]);
 
   const navItems = [

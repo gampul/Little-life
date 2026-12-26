@@ -415,6 +415,14 @@ export default function StatsPage() {
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [modeMenu, setModeMenu] = useState(false);
+  // 주소로 처음 보여 줄 탭·보기 단위를 정할 수 있음 — 하단 Asset 탭은 /stats?view=asset&mode=all (자산 누적)로 들어옴
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const v = q.get('view');
+    const m = q.get('mode');
+    if (v === 'income' || v === 'expense' || v === 'asset' || v === 'debt') setKind(v);
+    if (m === 'month' || m === 'year' || m === 'all') setMode(m);
+  }, []);
   // 수입·지출 분류 이름 관리 창
   const [showCats, setShowCats] = useState(false);
 
@@ -496,6 +504,8 @@ export default function StatsPage() {
   }, [periodTx]);
 
   const isBalance = kind === 'asset' || kind === 'debt';
+  // 추이 구역(AssetTrend)의 현황 목록을 원형 그래프 아래에 그리기 위한 자리
+  const [trendListSlot, setTrendListSlot] = useState<HTMLDivElement | null>(null);
   const cats = useMemo(() => (isBalance ? [] : groupByCategory(periodTx.filter((t) => t.kind === kind))), [periodTx, kind, isBalance]);
 
   // ── 자산·부채: 전체 거래를 한 번 받아 두고, 보고 있는 기간의 끝 시점 잔액을 화면에서 계산 ──
@@ -916,6 +926,7 @@ export default function StatsPage() {
                   month={month}
                   colorAt={(i) => toneColor(tone, i, 8)}
                   onPick={pickMonth}
+                  listSlot={trendListSlot}
                 />
               )}
 
@@ -971,6 +982,9 @@ export default function StatsPage() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
+
+              {/* 자산·부채: 그룹별·자산명별 현황 (추이 구역의 목록을 원형 그래프 아래에 둠) */}
+              {isBalance && <div ref={setTrendListSlot} />}
 
               {/* 자산·부채: 그룹 → 계좌 */}
               {isBalance && (
