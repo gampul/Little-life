@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { createSupabaseServer } from '../../../lib/supabase_ssr';
 import { APP_HORIZONTAL_CONTAINER } from '../../components/container';
 import { MemoDetailTopBar, MemoDetailFooter, MemoDetailActions } from './MemoDetailClient';
+import { MemoPhotoLightbox } from './MemoPhotoLightbox';
 
 interface MemoDetail {
   id: string;
@@ -129,6 +130,8 @@ export default async function MemoDetailPage({
           )}
         </div>
 
+        {/* 본문 사진을 누르면 전체 화면으로 (콜라주에서 잘린 부분까지, 좌우로 넘겨 보기) */}
+        <MemoPhotoLightbox date={new Date(new Date(memo.created_at || Date.now()).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10)} />
         <div
           className="memo-content prose prose-sm dark:prose-invert max-w-none mb-8 text-[14px]"
           style={{ lineHeight: 1.8 }}
