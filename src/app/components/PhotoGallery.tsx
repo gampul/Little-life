@@ -187,13 +187,15 @@ interface ViewerProps {
   onIndexChange: (i: number) => void;
   onClose: () => void;
   onOpenRecord?: (photo: GalleryPhoto) => void;
+  /** 겹침 순서 (하단 메뉴보다 위에 띄워야 하는 화면에서 지정). 기본 z-[60] */
+  zClass?: string;
 }
 
 const GAP = 16; // 사진 사이 간격(px)
 const SLIDE_MS = 300;
 const EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
 
-function PhotoViewer({ photos, index, onIndexChange, onClose, onOpenRecord }: ViewerProps) {
+export function PhotoViewer({ photos, index, onIndexChange, onClose, onOpenRecord, zClass = 'z-[60]' }: ViewerProps) {
   const photo = photos[index];
   const hasPrev = index > 0;
   const hasNext = index < photos.length - 1;
@@ -368,7 +370,7 @@ function PhotoViewer({ photos, index, onIndexChange, onClose, onOpenRecord }: Vi
     .filter((s): s is { offset: number; p: GalleryPhoto } => !!s.p);
 
   return (
-    <div className="fixed inset-0 z-[60] select-none" role="dialog" aria-modal="true" aria-label="사진 보기">
+    <div className={`fixed inset-0 ${zClass} select-none`} role="dialog" aria-modal="true" aria-label="사진 보기">
       <div ref={backdropRef} className="absolute inset-0 bg-black" aria-hidden="true" />
 
       {/* 상단 바 */}
