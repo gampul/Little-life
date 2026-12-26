@@ -18,6 +18,9 @@ export const ASSET_FAB_RIGHT = 'right-[max(20px,calc(50%-186px))] sm:right-[calc
 
 export const ASSET_LAST_SECTION_KEY = 'little-life:asset-section';
 
+/** 하단 Asset 탭으로 들어올 때의 첫 화면 — 통계의 자산 탭 · 전체 누적 */
+export const ASSET_HOME_HREF = '/stats?view=asset&mode=all';
+
 export function assetSectionOf(pathname: string): string | null {
   if (pathname.startsWith('/transaction')) return '/ledger';
   const hit = ASSET_SECTIONS.find((s) => pathname === s.href || pathname.startsWith(`${s.href}/`));

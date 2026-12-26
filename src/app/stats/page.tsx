@@ -415,6 +415,14 @@ export default function StatsPage() {
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [modeMenu, setModeMenu] = useState(false);
+  // 주소로 처음 보여 줄 탭·보기 단위를 정할 수 있음 — 하단 Asset 탭은 /stats?view=asset&mode=all (자산 누적)로 들어옴
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const v = q.get('view');
+    const m = q.get('mode');
+    if (v === 'income' || v === 'expense' || v === 'asset' || v === 'debt') setKind(v);
+    if (m === 'month' || m === 'year' || m === 'all') setMode(m);
+  }, []);
   // 수입·지출 분류 이름 관리 창
   const [showCats, setShowCats] = useState(false);
 
