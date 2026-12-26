@@ -13,6 +13,7 @@ import { TransactionForm, type EditableTransaction, type TransactionData } from 
 import { CategoryRenameSheet } from '../ledger/components/CategoryRenameSheet';
 import { getSupabase } from '../../lib/supabase';
 import { excludedFromTotal, makeGroupResolver, type AssetCategory, type AssetMapping } from '../assets/assetGroups';
+import { AssetTrend } from './AssetTrend';
 
 /** 보는 단위: 한 달 / 한 해 / 전체 누적(첫 기록 ~ 지금) */
 type Mode = 'month' | 'year' | 'all';
@@ -900,6 +901,22 @@ export default function StatsPage() {
                     </span>
                   )}
                 </div>
+              )}
+
+              {/* 자산·부채: 그룹별 · 자산명별 추이 (월간·연간은 그 해 1~12월, 전체 누적은 연도별) */}
+              {isBalance && balRows && (
+                <AssetTrend
+                  balRows={balRows}
+                  excluded={excluded}
+                  categories={assetsQ.data?.categories ?? []}
+                  mappings={assetsQ.data?.mappings ?? []}
+                  side={kind as 'asset' | 'debt'}
+                  mode={mode}
+                  year={year}
+                  month={month}
+                  colorAt={(i) => toneColor(tone, i, 8)}
+                  onPick={pickMonth}
+                />
               )}
 
               {/* 원형 그래프 */}
