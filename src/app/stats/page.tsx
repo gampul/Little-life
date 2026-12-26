@@ -914,8 +914,9 @@ export default function StatsPage() {
               )}
 
               {/* 자산·부채: 그룹별 · 자산명별 추이 (월간·연간은 그 해 1~12월, 전체 누적은 연도별) */}
-              {isBalance && balRows && (
+              {isBalance && balRows && userId && (
                 <AssetTrend
+                  userId={userId}
                   balRows={balRows}
                   excluded={excluded}
                   categories={assetsQ.data?.categories ?? []}
