@@ -6,6 +6,7 @@ import { getSupabase } from '../../lib/supabase';
 import { useAuth } from './AuthProvider';
 import { AssetPickerList, buildAssetOptions, mostUsedAsset, type AssetGroupData } from '../ledger/components/AssetPicker';
 import type { AssetCategory, AssetMapping } from '../assets/assetGroups';
+import { categoryIcon } from '../ledger/ledgerUtils';
 import type { PendingTransaction, TransactionType } from '../../types/pending_transaction';
 
 interface PendingSmsPopupProps {
@@ -86,10 +87,11 @@ function splitNote(item: PendingTransaction): string {
   let note = memo;
   if (!memo || memo === place) note = '';
   else if (place && memo.startsWith(place + ' · ')) note = memo.slice(place.length + 3);
-  // 배당 알림: 요약("세후 N원") 대신 받은 문자 전체를 메모에 넣는다.
-  // 사용자가 임시저장으로 직접 고친 메모는 그대로 둔다
-  if (item.parsed_data?.kind === 'dividend' && item.raw_sms && (!note || AUTO_DIVIDEND_NOTE.test(note))) {
-    return oneLine(item.raw_sms);
+  // 받은 문자(원문) 전체를 메모 기본값으로 넣는다 — 카드 결제 알림은 메모가 비어 있을 때,
+  // 배당 알림은 비었거나 서버 요약("세후 N원")일 때. 사용자가 임시저장으로 직접 고친 메모는 그대로 둔다
+  const raw = (item.raw_sms ?? '').trim();
+  if (raw && (!note || (item.parsed_data?.kind === 'dividend' && AUTO_DIVIDEND_NOTE.test(note)))) {
+    return oneLine(raw);
   }
   return note;
 }
@@ -136,7 +138,7 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
   /** 이체일 때 입금 자산 */
   const [transferAsset, setTransferAsset] = useState<string>('');
   /** 열려 있는 자산 선택판 (없으면 null) */
-  const [picker, setPicker] = useState<'asset' | 'transfer' | null>(null);
+  const [picker, setPicker] = useState<'asset' | 'transfer' | 'category' | null>(null);
   // 사용자가 자산을 직접 고른 뒤에는 기본값으로 덮어쓰지 않는다
   const assetTouchedRef = useRef(false);
   const [place, setPlace] = useState<string>(item.item_name ?? '');
@@ -571,42 +573,14 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
               </Field>
             </div>
 
+            {/* 분류 — 가계부 거래 입력과 같은 격자 선택판 (분류 + 세부 분류) */}
             {type !== 'transfer' && (
-              <div className={subOptions.length > 0 ? 'grid grid-cols-2 gap-2' : ''}>
-                <Field label="분류">
-                  <div className="relative">
-                    <select
-                      value={category}
-                      onChange={(e) => {
-                        categoryTouchedRef.current = true;
-                        setCategory(e.target.value);
-                        setSubCategory('');
-                      }}
-                      className={`${inputCls} appearance-none pr-8`}
-                    >
-                      <option value="">{categoriesLoaded ? '분류 선택' : '불러오는 중…'}</option>
-                      {category && !knownCategory && <option value={category}>{category}</option>}
-                      {categoryOptions.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-                    </select>
-                    <IconChevronDown size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                  </div>
-                </Field>
-                {subOptions.length > 0 && (
-                  <Field label="세부 분류">
-                    <div className="relative">
-                      <select
-                        value={subCategory}
-                        onChange={(e) => { categoryTouchedRef.current = true; setSubCategory(e.target.value); }}
-                        className={`${inputCls} appearance-none pr-8`}
-                      >
-                        <option value="">선택 안 함</option>
-                        {subOptions.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
-                      </select>
-                      <IconChevronDown size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                    </div>
-                  </Field>
-                )}
-              </div>
+              <AssetField
+                label="분류"
+                value={category ? `${categoryIcon(category)} ${category}${subCategory ? ` · ${subCategory}` : ''}` : ''}
+                placeholder={categoriesLoaded ? '분류 선택' : '불러오는 중…'}
+                onOpen={() => setPicker('category')}
+              />
             )}
 
             <Field label="메모">
@@ -671,39 +645,96 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
         </div>
       </div>
 
-      {/* 자산 선택판 — 팝업 위에 뜨는 아래쪽 시트 */}
+      {/* 자산·분류 선택판 — 팝업 위에 뜨는 아래쪽 시트 */}
       {picker && (
         <div className="fixed inset-0 z-[210] flex items-end justify-center" onClick={(e) => { e.stopPropagation(); setPicker(null); }}>
           <div className="absolute inset-0 bg-black/30" />
           <div
-            className="relative flex h-[88vh] w-full max-w-[412px] flex-col rounded-t-2xl bg-white dark:bg-gray-800"
+            className={`relative flex w-full max-w-[412px] flex-col rounded-t-2xl bg-white dark:bg-gray-800 ${picker === 'category' ? 'max-h-[88vh] min-h-[50vh]' : 'h-[88vh]'}`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
-            aria-label="자산 선택"
+            aria-label={picker === 'category' ? '분류 선택' : '자산 선택'}
           >
             <div className="flex items-center justify-between px-4 pt-3 pb-2">
               <p className="text-[15px] font-bold text-gray-900 dark:text-white">
-                {picker === 'transfer' ? '입금 자산' : type === 'transfer' ? '출금 자산' : type === 'income' ? '입금 자산' : '결제수단'}
+                {picker === 'category' ? '분류' : picker === 'transfer' ? '입금 자산' : type === 'transfer' ? '출금 자산' : type === 'income' ? '입금 자산' : '결제수단'}
               </p>
               <button type="button" onClick={() => setPicker(null)} aria-label="닫기" className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-700">
                 <IconX size={16} />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4">
-              <AssetPickerList
-                key={picker}
-                options={assetOptions.filter((o) => picker !== 'transfer' || o.name !== selectedAsset)}
-                current={picker === 'transfer' ? transferAsset : selectedAsset}
-                onPick={(name) => {
-                  assetTouchedRef.current = true;
-                  if (picker === 'transfer') setTransferAsset(name);
-                  else {
-                    setSelectedAsset(name);
-                    if (name === transferAsset) setTransferAsset('');
-                  }
-                  setPicker(null);
-                }}
-              />
+              {picker === 'category' ? (
+                <>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(category && !knownCategory ? [{ name: category, subs: [] as string[] }, ...categoryOptions] : categoryOptions).map((c) => {
+                      const active = category === c.name;
+                      return (
+                        <button
+                          key={c.name}
+                          type="button"
+                          onClick={() => {
+                            categoryTouchedRef.current = true;
+                            if (category !== c.name) setSubCategory('');
+                            setCategory(c.name);
+                            if (c.subs.length === 0) setPicker(null);
+                          }}
+                          className={`flex min-h-[48px] flex-col items-center justify-center rounded-lg px-1 py-1 text-[11px] leading-tight ${
+                            active ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900' : 'bg-gray-50 text-gray-800 dark:bg-gray-700/60 dark:text-gray-100'
+                          }`}
+                        >
+                          <span className="text-[15px] leading-none">{categoryIcon(c.name)}</span>
+                          <span className="mt-0.5 line-clamp-2 break-keep text-center">{c.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!categoriesLoaded && categoryOptions.length === 0 && (
+                    <p className="py-10 text-center text-sm text-gray-400">불러오는 중…</p>
+                  )}
+                  {category && subOptions.length > 0 && (
+                    <div className="mt-3">
+                      <p className="mb-1 text-[12px] text-gray-500 dark:text-gray-400">{category} 세부 분류</p>
+                      <div className="flex flex-wrap gap-1">
+                        {['', ...subOptions].map((sub) => {
+                          const active = subCategory === sub;
+                          return (
+                            <button
+                              key={sub || '__none'}
+                              type="button"
+                              onClick={() => {
+                                categoryTouchedRef.current = true;
+                                setSubCategory(sub);
+                                setPicker(null);
+                              }}
+                              className={`rounded-full px-2.5 py-1 text-[12px] ${
+                                active ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
+                              }`}
+                            >
+                              {sub || '선택 안함'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <AssetPickerList
+                  key={picker}
+                  options={assetOptions.filter((o) => picker !== 'transfer' || o.name !== selectedAsset)}
+                  current={picker === 'transfer' ? transferAsset : selectedAsset}
+                  onPick={(name) => {
+                    assetTouchedRef.current = true;
+                    if (picker === 'transfer') setTransferAsset(name);
+                    else {
+                      setSelectedAsset(name);
+                      if (name === transferAsset) setTransferAsset('');
+                    }
+                    setPicker(null);
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>
