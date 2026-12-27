@@ -127,7 +127,9 @@ export function AssetTrend({
   const [groupFilter, setGroupFilter] = useState<string | null>(null);
   /** 자산명 하나만 크게 볼 때 그 key */
   const [focus, setFocus] = useState<string | null>(null);
-  useEffect(() => { setFocus(null); setGroupFilter(null); }, [side]);
+  /** 그룹별 현황에서 펼친 그룹 key (그 그룹의 계좌 목록을 줄 아래에 보여 줌) */
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  useEffect(() => { setFocus(null); setGroupFilter(null); setOpenGroup(null); }, [side]);
   /** 그래프에서 누른 시점 (그 달·그 해의 전체 내역을 아래에 보여 줌). null = 닫힘 */
   const [picked, setPicked] = useState<number | null>(null);
   useEffect(() => { setPicked(null); }, [side, mode, year, dim, groupFilter, focus]);
@@ -250,6 +252,15 @@ export function AssetTrend({
     if (now === null || mode === 'all') return null;
     const base = mode === 'month' ? s.vals[sel] : s.vals[0];
     return base === null ? null : now - base;
+  };
+  /** 계좌 하나의 증감 (같은 기준). 기준 시점에 이쪽(자산/부채) 잔액이 아니었으면 0에서 시작한 것으로 셈 */
+  const accountDelta = (account: string): number | null => {
+    if (mode === 'all') return null;
+    const sideAmount = (snap: Map<string, number> | undefined) => {
+      const b = snap?.get(account) ?? 0;
+      return (side === 'asset' ? b > 0 : b < 0) ? Math.abs(b) : 0;
+    };
+    return sideAmount(snaps[sel + 1]) - sideAmount(snaps[mode === 'month' ? sel : 0]);
   };
   const deltaLabel = mode === 'month' ? `${axis.points[sel].long} 한 달 증감` : mode === 'year' ? `${year}년 증감` : '지금 잔액';
   const title = mode === 'all' ? '연도별' : `${year}년`;
@@ -442,7 +453,7 @@ export function AssetTrend({
       <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
         {dim === 'group' ? '그룹별 현황' : `자산명별 현황${filterName ? ` · ${filterName}` : ''}`}
       </span>
-      <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 자산명별' : '누르면 그 자산명만'}</span>
+      <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 세부 항목' : '누르면 그 자산명만'}</span>
     </div>
     <ul className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
       {series.map((s, k) => {
@@ -451,14 +462,18 @@ export function AssetTrend({
         const d = deltaOf(s);
         const color = k < TOP ? colorAt(k) : restColor;
         const groupsOf = [...new Set(s.accounts.map((a) => a.group))];
+        const open = dim === 'group' && openGroup === s.key;
         return (
           <li key={s.key}>
             <button
               type="button"
               onClick={() => {
-                if (dim === 'group') { setDim('name'); setGroupFilter(s.key); setFocus(null); } else setFocus(s.key);
+                // 그룹별: 그 그룹의 세부 항목(계좌)을 줄 아래에 펼침 / 자산명별: 그 자산명만 크게
+                if (dim === 'group') { setOpenGroup(open ? null : s.key); return; }
+                setFocus(s.key);
                 reveal();
               }}
+              aria-expanded={dim === 'group' ? open : undefined}
               className="flex min-h-[52px] w-full items-center gap-2.5 px-1 py-2 text-left"
             >
               <span
@@ -482,8 +497,22 @@ export function AssetTrend({
                 <span className="block text-[14px] text-gray-900 dark:text-gray-100">{shortWon(amount)}</span>
                 {d !== null && <span className={`block text-[11px] ${deltaCls(d)}`}>{d === 0 ? '변동 없음' : signed(d)}</span>}
               </span>
-              <IconChevronRight size={14} className="shrink-0 text-gray-300 dark:text-gray-600" aria-hidden="true" />
+              <IconChevronRight size={14} className={`shrink-0 text-gray-300 transition-transform dark:text-gray-600 ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
             </button>
+            {open && (
+              <ul className="mb-2 rounded-lg bg-gray-50 px-3 py-1.5 dark:bg-gray-800/60">
+                {s.accounts.map((a) => {
+                  const ad = accountDelta(a.name);
+                  return (
+                    <li key={a.name} className="flex items-baseline gap-2 py-1 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{a.name}</span>
+                      {ad !== null && ad !== 0 && <span className={`shrink-0 text-[11px] tabular-nums ${deltaCls(ad)}`}>{signed(ad)}</span>}
+                      <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(a.amount)}원</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </li>
         );
       })}
