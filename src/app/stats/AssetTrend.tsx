@@ -40,6 +40,10 @@ export interface NamePieSlice {
   color: string;
 }
 
+/** "소액 숨기기"를 켰을 때 목록에서 감추는 기준 (이 금액 미만) */
+const SMALL = 500_000;
+const HIDE_SMALL_KEY = 'll.stats.hideSmall';
+
 /** 그 외로 합친 조각 색 */
 const REST_COLOR = '#c9c5b8';
 
@@ -127,6 +131,17 @@ export function AssetTrend({
   const [groupFilter, setGroupFilter] = useState<string | null>(null);
   /** 자산명 하나만 크게 볼 때 그 key */
   const [focus, setFocus] = useState<string | null>(null);
+  /** 50만원 미만 소액을 현황 목록에서 숨길지 (합계·그래프에는 그대로 포함). 기기에 기억 */
+  const [hideSmall, setHideSmall] = useState(false);
+  useEffect(() => {
+    try { setHideSmall(window.localStorage.getItem(HIDE_SMALL_KEY) === '1'); } catch { /* 저장소를 못 쓰면 끈 채로 */ }
+  }, []);
+  const toggleHideSmall = () => {
+    setHideSmall((v) => {
+      try { window.localStorage.setItem(HIDE_SMALL_KEY, v ? '0' : '1'); } catch { /* 기억만 안 됨 */ }
+      return !v;
+    });
+  };
   /** 그룹별 현황에서 펼친 그룹 key (그 그룹의 계좌 목록을 줄 아래에 보여 줌) */
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   useEffect(() => { setFocus(null); setGroupFilter(null); setOpenGroup(null); }, [side]);
@@ -135,7 +150,17 @@ export function AssetTrend({
   /** 누른 시점 창에서 현황 대신 그 기간의 거래 내역을 볼 때 true */
   const [pickedTx, setPickedTx] = useState(false);
   useEffect(() => { if (picked === null) setPickedTx(false); }, [picked]);
-  useEffect(() => { setPicked(null); }, [side, mode, year, dim, groupFilter, focus]);
+  // 연간 → 월간으로 넘어갈 때는 가로축(그 해 1~12월)이 같으므로 누른 시점을 그대로 둠
+  const allMode = mode === 'all';
+  useEffect(() => { setPicked(null); }, [side, allMode, year, dim, groupFilter, focus]);
+  /**
+   * 그래프에서 시점을 누름 — 그 시점의 현황 창을 열고, 화면 맨 위의 기간도 그 달(해)로 옮김.
+   * 월간·연간: 그 달의 월간 보기 / 전체 누적: 그 해의 연간 보기(가로축이 바뀌므로 현황 창은 닫히고 화면 전체가 그 해 기준이 됨)
+   */
+  const pickPoint = (j: number) => {
+    setPicked(j);
+    onPick(j + 1);
+  };
   // 현황 목록이 원형 그래프 아래에 있을 때, 목록을 눌러 그래프가 바뀌면 그래프가 보이게 위로 올려 줌
   const rootRef = useRef<HTMLElement>(null);
   const reveal = () => {
@@ -319,7 +344,7 @@ export function AssetTrend({
         showYear={mode === 'all'}
         hasPrev={j > 0}
         hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
-        onStep={(d) => setPicked(j + d)}
+        onStep={(d) => pickPoint(j + d)}
         onClose={() => setPicked(null)}
         onGo={() => onPick(j + 1)}
         goLabel={mode === 'all' ? '이 해 연간 보기' : '이 달 월간 보기'}
@@ -381,15 +406,14 @@ export function AssetTrend({
         startTotal={all.reduce((t, r) => t + r.prev, 0)}
         endTotal={all.reduce((t, r) => t + r.amount, 0)}
         side={side}
+        hideSmall={hideSmall}
         expandable={expandable}
         hasPrev={j > 0}
         hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
-        onStep={(d) => setPicked(j + d)}
+        onStep={(d) => pickPoint(j + d)}
         onClose={() => setPicked(null)}
         onTx={() => setPickedTx(true)}
         txLabel={mode === 'all' ? '이 해 내역 보기' : '이 달 내역 보기'}
-        onGo={() => onPick(j + 1)}
-        goLabel={mode === 'all' ? '이 해 연간 보기' : '이 달 월간 보기'}
       />
     );
   };
@@ -427,7 +451,7 @@ export function AssetTrend({
           </span>
         </div>
         <p className="text-[11px] text-gray-400">
-          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액 · 그래프를 누르면 그 {mode === 'all' ? '해' : '달'} 말의 현황
+          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액 · 그래프를 누르면 그 {mode === 'all' ? '해' : '달'}로 이동
         </p>
         <div className="relative mt-1 h-[180px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
           <ResponsiveContainer width="100%" height="100%">
@@ -462,7 +486,7 @@ export function AssetTrend({
               />
             </AreaChart>
           </ResponsiveContainer>
-          <HitLayer count={axis.points.length} band={false} right={8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
+          <HitLayer count={axis.points.length} band={false} right={8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={pickPoint} />
         </div>
         {picked !== null && statusPanel(picked, (a) => ({ key: a, label: a, icon: '' }), (a) => focusedAccounts.has(a), () => color, focused.label, false)}
 
@@ -529,9 +553,20 @@ export function AssetTrend({
       </span>
       <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 세부 항목' : '누르면 그 자산명만'}</span>
     </div>
+    <div className="mt-1.5 flex justify-end">
+      <button
+        type="button"
+        aria-pressed={hideSmall}
+        onClick={toggleHideSmall}
+        className={`min-h-[30px] rounded-full border px-3 text-[12px] ${hideSmall ? 'border-gray-900 bg-gray-900 font-semibold text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300'}`}
+      >
+        50만원 미만 숨기기
+      </button>
+    </div>
     <ul className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
       {series.map((s, k) => {
         const amount = s.vals[sel + 1] ?? 0;
+        if (hideSmall && amount < SMALL) return null;
         const pct = total > 0 ? (amount / total) * 100 : 0;
         const d = deltaOf(s);
         const color = k < TOP ? colorAt(k) : restColor;
@@ -575,7 +610,7 @@ export function AssetTrend({
             </button>
             {open && (
               <ul className="mb-2 rounded-lg bg-gray-50 px-3 py-1.5 dark:bg-gray-800/60">
-                {s.accounts.map((a) => {
+                {s.accounts.filter((a) => !hideSmall || a.amount >= SMALL).map((a) => {
                   const ad = accountDelta(a.name);
                   return (
                     <li key={a.name} className="flex items-baseline gap-2 py-1 text-[13px]">
@@ -585,12 +620,20 @@ export function AssetTrend({
                     </li>
                   );
                 })}
+                {hideSmall && s.accounts.some((a) => a.amount < SMALL) && (
+                  <li className="py-1 text-[11px] text-gray-400">50만원 미만 {s.accounts.filter((a) => a.amount < SMALL).length}개 숨김</li>
+                )}
               </ul>
             )}
           </li>
         );
       })}
     </ul>
+    {hideSmall && series.some((s) => (s.vals[sel + 1] ?? 0) < SMALL) && (
+      <p className="mt-1 text-[11px] text-gray-400">
+        50만원 미만 {series.filter((s) => (s.vals[sel + 1] ?? 0) < SMALL).length}개 숨김 · 합계와 그래프에는 들어 있어요
+      </p>
+    )}
     {dim === 'name' && (
       <p className="mt-1 text-[11px] text-gray-400">
         자산명은 자산 편집의 “자산명” 칸을 따르고, 비어 있으면 계좌 이름에서 끝의 번호(1호·2호)를 뗀 이름으로 묶어요.
@@ -647,11 +690,11 @@ export function AssetTrend({
         <>
           <p className="mt-1 text-[11px] text-gray-400">
             {dim === 'group'
-              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'} 말의 현황`
-              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'} 말의 현황`}
+              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동`
+              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동`}
           </p>
           <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
-            <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
+            <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={pickPoint} />
             <ResponsiveContainer width="100%" height="100%">
               {/* 기준·그룹 칩이 바뀌면 그래프를 새로 그림 — 남아 있던 "그 외" 막대가 맨 아래로 쌓이는 것을 막음 (쌓는 순서 = 막대가 처음 그려진 순서) */}
               <BarChart key={`${dim}|${groupFilter ?? ''}|${top.length}|${rest.length > 0}`} data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
@@ -760,7 +803,7 @@ interface StatusRow {
 
 /** 그래프에서 누른 달(해) 말의 현황 — 묶음별 잔액·비중·증감, 누르면 그 안의 계좌 */
 function PointStatus({
-  title, scopeLabel, deltaLabel, rows, startTotal, endTotal, side, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel, onGo, goLabel,
+  title, scopeLabel, deltaLabel, rows: allRows, startTotal, endTotal, side, hideSmall, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel,
 }: {
   title: string;
   scopeLabel: string;
@@ -769,6 +812,8 @@ function PointStatus({
   startTotal: number;
   endTotal: number;
   side: 'asset' | 'debt';
+  /** 50만원 미만은 목록에서 숨김 (합계에는 포함) */
+  hideSmall: boolean;
   /** 줄을 누르면 그 안의 계좌를 펼칠지 */
   expandable: boolean;
   hasPrev: boolean;
@@ -777,8 +822,6 @@ function PointStatus({
   onClose: () => void;
   onTx: () => void;
   txLabel: string;
-  onGo: () => void;
-  goLabel: string;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const signed = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${shortWon(Math.abs(d))}`;
@@ -788,6 +831,8 @@ function PointStatus({
     return good ? 'text-blue-700 dark:text-blue-400' : 'text-red-700 dark:text-red-400';
   };
   const delta = endTotal - startTotal;
+  const rows = hideSmall ? allRows.filter((r) => r.amount >= SMALL) : allRows;
+  const hiddenRows = allRows.length - rows.length;
   return (
     <div className="mt-2 rounded-xl border border-gray-200 bg-white/70 px-3 py-2.5 dark:border-gray-700 dark:bg-gray-800/60" role="region" aria-label={title}>
       <div className="flex items-center gap-1">
@@ -811,7 +856,7 @@ function PointStatus({
       </div>
 
       {rows.length === 0 ? (
-        <p className="py-4 text-center text-[12.5px] text-gray-400">이 시점에는 잔액이 없어요</p>
+        <p className="py-4 text-center text-[12.5px] text-gray-400">{hiddenRows > 0 ? '50만원 이상인 항목이 없어요' : '이 시점에는 잔액이 없어요'}</p>
       ) : (
         <ul className="mt-1.5 divide-y divide-gray-100 dark:divide-gray-700/60">
           {rows.map((r) => {
@@ -848,13 +893,16 @@ function PointStatus({
                 )}
                 {isOpen && (
                   <ul className="mb-2 rounded-lg bg-gray-50 px-3 py-1.5 dark:bg-gray-800/60">
-                    {r.accounts.map((a) => (
+                    {r.accounts.filter((a) => !hideSmall || a.amount >= SMALL).map((a) => (
                       <li key={a.name} className="flex items-baseline gap-2 py-1 text-[13px]">
                         <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{a.name}</span>
                         {a.delta !== 0 && <span className={`shrink-0 text-[11px] tabular-nums ${cls(a.delta)}`}>{signed(a.delta)}</span>}
                         <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(a.amount)}원</span>
                       </li>
                     ))}
+                    {hideSmall && r.accounts.some((a) => a.amount < SMALL) && (
+                      <li className="py-1 text-[11px] text-gray-400">50만원 미만 {r.accounts.filter((a) => a.amount < SMALL).length}개 숨김</li>
+                    )}
                   </ul>
                 )}
               </li>
@@ -862,10 +910,8 @@ function PointStatus({
           })}
         </ul>
       )}
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        <button type="button" onClick={onTx} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{txLabel}</button>
-        <button type="button" onClick={onGo} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{goLabel}</button>
-      </div>
+      {hiddenRows > 0 && <p className="mt-1 text-[11px] text-gray-400">50만원 미만 {hiddenRows}개 숨김 · 합계에는 들어 있어요</p>}
+      <button type="button" onClick={onTx} className="mt-2 min-h-[36px] w-full rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{txLabel}</button>
     </div>
   );
 }
