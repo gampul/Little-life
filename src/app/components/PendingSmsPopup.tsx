@@ -87,10 +87,11 @@ function splitNote(item: PendingTransaction): string {
   let note = memo;
   if (!memo || memo === place) note = '';
   else if (place && memo.startsWith(place + ' · ')) note = memo.slice(place.length + 3);
-  // 배당 알림: 요약("세후 N원") 대신 받은 문자 전체를 메모에 넣는다.
-  // 사용자가 임시저장으로 직접 고친 메모는 그대로 둔다
-  if (item.parsed_data?.kind === 'dividend' && item.raw_sms && (!note || AUTO_DIVIDEND_NOTE.test(note))) {
-    return oneLine(item.raw_sms);
+  // 받은 문자(원문) 전체를 메모 기본값으로 넣는다 — 카드 결제 알림은 메모가 비어 있을 때,
+  // 배당 알림은 비었거나 서버 요약("세후 N원")일 때. 사용자가 임시저장으로 직접 고친 메모는 그대로 둔다
+  const raw = (item.raw_sms ?? '').trim();
+  if (raw && (!note || (item.parsed_data?.kind === 'dividend' && AUTO_DIVIDEND_NOTE.test(note)))) {
+    return oneLine(raw);
   }
   return note;
 }
