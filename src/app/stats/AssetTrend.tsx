@@ -283,7 +283,6 @@ export function AssetTrend({
     };
     return sideAmount(snaps[sel + 1]) - sideAmount(snaps[mode === 'month' ? sel : 0]);
   };
-  const deltaLabel = mode === 'month' ? `${axis.points[sel].long} 한 달 증감` : mode === 'year' ? `${year}년 증감` : '지금 잔액';
   const title = mode === 'all' ? '연도별' : `${year}년`;
   const axisTick = { fontSize: 10, fill: '#9ca3af' };
   const yTick = { fontSize: 9, fill: '#9ca3af' };
@@ -483,18 +482,15 @@ export function AssetTrend({
   // 현황 목록 — 통계 화면이 자리(listSlot)를 주면 그곳(원형 그래프 아래)에 그림
   const statusList = (
     <div className={listSlot ? 'border-b border-gray-200 pt-3 pb-2 dark:border-gray-700' : ''}>
-    <div className="mt-1 flex items-baseline justify-between text-[11px] text-gray-400">
-      <span className="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
+    <div className="mt-1 flex items-center justify-between gap-2">
+      <span className="min-w-0 truncate text-[12.5px] font-medium text-gray-800 dark:text-gray-100">
         {dim === 'group' ? '그룹별 현황' : `자산명별 현황${filterName ? ` · ${filterName}` : ''}`}
       </span>
-      <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 세부 항목' : '누르면 그 자산명만'}</span>
-    </div>
-    <div className="mt-1.5 flex justify-end">
       <button
         type="button"
         aria-pressed={hideSmall}
         onClick={toggleHideSmall}
-        className={`min-h-[30px] rounded-full border px-3 text-[12px] ${hideSmall ? 'border-gray-900 bg-gray-900 font-semibold text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300'}`}
+        className={`shrink-0 min-h-[30px] rounded-full border px-3 text-[12px] ${hideSmall ? 'border-gray-900 bg-gray-900 font-semibold text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300'}`}
       >
         50만원 미만 숨기기
       </button>
@@ -626,11 +622,6 @@ export function AssetTrend({
         <p className="py-8 text-center text-[12.5px] text-gray-400">이 기간에 잔액이 있는 {sideLabel}이 없어요</p>
       ) : (
         <>
-          <p className="mt-1 text-[11px] text-gray-400">
-            {dim === 'group'
-              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동 (현황은 아래 목록)`
-              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동 (현황은 아래 목록)`}
-          </p>
           <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
             <HitLayer count={axis.points.length} band right={0} picked={mode === 'month' ? sel : null} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={pickPoint} />
             <ResponsiveContainer width="100%" height="100%">
