@@ -156,7 +156,7 @@ function RoutineDescriptionEditor({
               type="button"
               onClick={save}
               disabled={busy}
-              className="px-2 py-0.5 text-[11px] rounded min-h-[26px] bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
+              className="px-2 py-0.5 text-[11px] rounded min-h-[26px] bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 disabled:opacity-60"
             >
               {busy ? '저장중' : '설명 저장'}
             </button>
@@ -288,7 +288,7 @@ function RoutineItemWithChart({
             className={`px-1.5 sm:px-2 py-0 text-[11px] rounded min-h-[26px] sm:min-h-[28px] whitespace-nowrap ${
               !isDirty || isSaving
                 ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 hover:bg-blue-700 text-white'
+                : 'bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900'
             }`}
             title={isDirty ? '저장' : '변경 없음'}
           >
@@ -1083,7 +1083,7 @@ export default function SettingsPage() {
               <h3 className="text-base sm:text-lg font-semibold text-gray-900 dark:text-white whitespace-nowrap">자산 카테고리</h3>
               <button
                 onClick={() => setShowCategoryManager(true)}
-                className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                className="px-3 py-1.5 text-sm bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors"
               >
                 관리
               </button>
@@ -1099,7 +1099,7 @@ export default function SettingsPage() {
               <h3 className="text-base sm:text-lg font-semibold text-gray-900 dark:text-white whitespace-nowrap">수입·지출 분류</h3>
               <button
                 onClick={() => setShowTxCategories(true)}
-                className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                className="px-3 py-1.5 text-sm bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors"
               >
                 관리
               </button>
@@ -1120,7 +1120,7 @@ export default function SettingsPage() {
               </h3>
               <Link
                 href="/memo?manageCategories=1"
-                className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                className="px-3 py-1.5 text-sm bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors"
               >
                 카테고리 관리
               </Link>

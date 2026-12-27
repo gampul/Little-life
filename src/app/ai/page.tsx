@@ -218,7 +218,7 @@ export default function AIPage() {
               onClick={() => setActiveTab('chat')}
               className={`flex-1 py-3 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'chat'
-                  ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 dark:border-indigo-400'
+                  ? 'text-gray-900 dark:text-white border-b-2 border-gray-900 dark:border-white'
                   : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
               }`}
             >
@@ -228,7 +228,7 @@ export default function AIPage() {
               onClick={() => setActiveTab('report')}
               className={`flex-1 py-3 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'report'
-                  ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 dark:border-indigo-400'
+                  ? 'text-gray-900 dark:text-white border-b-2 border-gray-900 dark:border-white'
                   : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
               }`}
             >
@@ -250,7 +250,7 @@ export default function AIPage() {
                   <div
                     className={`max-w-[85%] rounded-2xl px-4 py-3 ${
                       message.role === 'user'
-                        ? 'bg-indigo-600 text-white rounded-br-md'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-br-md'
                         : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700 rounded-bl-md'
                     }`}
                   >
@@ -260,7 +260,7 @@ export default function AIPage() {
                       <div className="text-sm whitespace-pre-wrap">{message.content}</div>
                     )}
                     <div className={`text-xs mt-1 ${
-                      message.role === 'user' ? 'text-indigo-200' : 'text-gray-400'
+                      message.role === 'user' ? 'text-gray-300 dark:text-gray-500' : 'text-gray-400'
                     }`}>
                       {message.timestamp.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
                     </div>
@@ -272,9 +272,9 @@ export default function AIPage() {
                 <div className="flex justify-start">
                   <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl rounded-bl-md px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                      <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                      <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                      <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                      <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
                     </div>
                   </div>
                 </div>
@@ -293,13 +293,13 @@ export default function AIPage() {
                   onKeyDown={handleKeyDown}
                   placeholder="메시지를 입력하세요..."
                   rows={1}
-                  className="flex-1 resize-none rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  className="flex-1 resize-none rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400 focus:border-transparent"
                   style={{ maxHeight: '120px' }}
                 />
                 <button
                   onClick={sendMessage}
                   disabled={!input.trim() || isLoading}
-                  className="p-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-600 text-white rounded-xl transition-colors disabled:cursor-not-allowed"
+                  className="p-3 bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white disabled:bg-gray-300 dark:disabled:bg-gray-600 text-white dark:text-gray-900 rounded-xl transition-colors disabled:cursor-not-allowed"
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
@@ -322,8 +322,8 @@ export default function AIPage() {
                   disabled={isGeneratingReport}
                   className={`p-3 rounded-xl border-2 transition-all text-left ${
                     reportType === type.id && (report || (type.id === 'archive' && showArchivePanel))
-                      ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20'
-                      : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-indigo-300 dark:hover:border-indigo-700'
+                      ? 'border-gray-900 dark:border-gray-100 bg-gray-100 dark:bg-gray-700'
+                      : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-gray-400 dark:hover:border-gray-500'
                   } disabled:opacity-50`}
                 >
                   <div className="text-xl mb-1">{type.icon}</div>
@@ -358,7 +358,7 @@ export default function AIPage() {
                 <button
                   type="button"
                   onClick={() => setShowHistory((v) => !v)}
-                  className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                  className="text-xs font-medium text-gray-900 dark:text-white hover:underline"
                 >
                   {showHistory ? '지난 리포트 접기' : `지난 리포트 ${savedReports.length}개 보기`}
                 </button>
@@ -389,7 +389,7 @@ export default function AIPage() {
             {/* 리포트 생성 중 */}
             {isGeneratingReport && !showArchivePanel && (
               <div className="flex flex-col items-center justify-center py-12">
-                <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
+                <div className="w-12 h-12 border-4 border-gray-200 border-t-gray-900 rounded-full animate-spin mb-4" />
                 <div className="text-sm text-gray-500 dark:text-gray-400">루틴·체중·일기·가계부·자산을 읽고 있어요...</div>
               </div>
             )}
@@ -407,7 +407,7 @@ export default function AIPage() {
                   <button
                     type="button"
                     onClick={() => generateReport(reportType, true)}
-                    className="shrink-0 text-indigo-600 dark:text-indigo-400 hover:underline"
+                    className="shrink-0 text-gray-900 dark:text-white hover:underline"
                   >
                     다시 생성
                   </button>

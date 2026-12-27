@@ -94,7 +94,7 @@ export default async function MemoDetailPage({
             <p className="text-gray-500 dark:text-gray-400">글을 찾을 수 없습니다</p>
             <Link
               href="/memo"
-              className="inline-block mt-4 px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              className="inline-block mt-4 px-4 py-2 text-sm bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg hover:bg-gray-800 dark:hover:bg-white"
             >
               목록으로 돌아가기
             </Link>

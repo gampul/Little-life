@@ -157,7 +157,7 @@ export default function RoutineReminderSettings() {
             type="button"
             onClick={enable}
             disabled={busy}
-            className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors disabled:opacity-50"
+            className="px-3 py-1.5 text-sm bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors disabled:opacity-50"
           >
             {busy ? '켜는 중…' : '알림 켜기'}
           </button>

@@ -995,7 +995,7 @@ export default function MemoEditor({
               onClick={onSave}
               disabled={isSaving}
               style={{ touchAction: 'manipulation' }}
-              className="flex-shrink-0 h-10 px-5 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+              className="flex-shrink-0 h-10 px-5 rounded-xl text-sm font-semibold bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 disabled:opacity-50 transition-colors"
             >
               {isSaving ? '저장 중...' : isEditing ? '수정 완료' : '저장'}
             </button>

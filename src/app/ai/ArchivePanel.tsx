@@ -158,8 +158,8 @@ export function ArchivePanel({
                 onClick={() => setRange(o.key)}
                 className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                   range === o.key
-                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'
-                    : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-indigo-300'
+                    ? 'border-gray-900 dark:border-gray-100 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'
+                    : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-gray-400'
                 }`}
               >
                 {o.label}
@@ -189,7 +189,7 @@ export function ArchivePanel({
           type="button"
           onClick={start}
           disabled={running || (range === 'custom' && (!from || !to))}
-          className="text-sm px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-600 text-white transition-colors disabled:cursor-not-allowed"
+          className="text-sm px-4 py-2 rounded-lg bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white disabled:bg-gray-300 dark:disabled:bg-gray-600 text-white dark:text-gray-900 transition-colors disabled:cursor-not-allowed"
         >
           {running ? '분석 중…' : '분석 시작'}
         </button>
@@ -206,7 +206,7 @@ export function ArchivePanel({
           </div>
           <div className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
             <div
-              className="h-full bg-indigo-500 transition-all"
+              className="h-full bg-gray-900 dark:bg-gray-100 transition-all"
               style={{ width: progress.total > 0 ? `${Math.round((progress.done / progress.total) * 100)}%` : '5%' }}
             />
           </div>

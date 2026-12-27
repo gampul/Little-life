@@ -601,7 +601,7 @@ export function PendingSmsPopup({ item, onConfirm, onTempSave, onSkip, onSkipAll
               type="button"
               onClick={handleSubmit}
               disabled={!type || loading}
-              className="w-full rounded-xl bg-blue-600 py-3 text-[15px] font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-800"
+              className="w-full rounded-xl bg-gray-900 dark:bg-gray-100 py-3 text-[15px] font-bold text-white dark:text-gray-900 transition-colors hover:bg-gray-800 dark:hover:bg-white disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-800"
             >
               {loading ? '처리 중…' : '가계부에 등록'}
             </button>

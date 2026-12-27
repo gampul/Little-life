@@ -85,7 +85,7 @@ export function DiaryIndexCard({ compact = false }: { compact?: boolean }) {
                 {running && processedThisRun > 0 && ` · 이번에 ${processedThisRun}개 처리`}
               </div>
               <div className="mt-1.5 h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
-                <div className="h-full bg-indigo-500 transition-all" style={{ width: `${pct}%` }} />
+                <div className="h-full bg-gray-900 dark:bg-gray-100 transition-all" style={{ width: `${pct}%` }} />
               </div>
             </>
           ) : null}
@@ -96,7 +96,7 @@ export function DiaryIndexCard({ compact = false }: { compact?: boolean }) {
             type="button"
             onClick={running ? () => (stopRef.current = true) : run}
             disabled={!running && (!status || status.pending === 0)}
-            className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-200 dark:disabled:bg-gray-700 disabled:text-gray-400 text-white transition-colors"
+            className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white disabled:bg-gray-200 dark:disabled:bg-gray-700 disabled:text-gray-400 text-white dark:text-gray-900 transition-colors"
           >
             {running ? '중지' : status && status.pending > 0 ? '색인하기' : '완료'}
           </button>

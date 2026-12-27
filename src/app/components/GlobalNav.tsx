@@ -165,7 +165,7 @@ export function GlobalNav(props: GlobalNavProps) {
                 onClick={() => setMenuOpen((v) => !v)}
                 className={`rounded-lg text-sm font-medium transition-colors min-h-[40px] min-w-[32px] flex items-center justify-center ${
                   menuOpen || pathname === '/settings'
-                    ? 'bg-blue-600 text-white'
+                    ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                     : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
                 }`}
                 aria-label="설정 메뉴"

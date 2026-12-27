@@ -79,7 +79,7 @@ export function MemoDetailActions({ id }: { id: string }) {
           onClick={() => router.push(`/memo?edit=${id}`)}
           tabIndex={visible ? 0 : -1}
           style={{ touchAction: 'manipulation' }}
-          className={`${btnVisibility} inline-flex items-center gap-1.5 h-11 px-5 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-lg transition-colors`}
+          className={`${btnVisibility} inline-flex items-center gap-1.5 h-11 px-5 rounded-xl text-sm font-semibold bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 shadow-lg transition-colors`}
           title="수정"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
