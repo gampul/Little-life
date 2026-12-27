@@ -127,7 +127,7 @@ export default function SubItemsEditor({ items, onChange, disabled = false }: Pr
             type="button"
             onClick={add}
             disabled={disabled || !newLabel.trim()}
-            className="px-2 h-[28px] text-[11px] bg-blue-600 hover:bg-blue-700 text-white rounded disabled:opacity-40 whitespace-nowrap"
+            className="px-2 h-[28px] text-[11px] bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded disabled:opacity-40 whitespace-nowrap"
           >
             + 추가
           </button>

@@ -817,7 +817,7 @@ function MemoPageContent() {
                   style={{ touchAction: 'manipulation' }}
                   className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
                     selectedCategoryFilter === activeRootId
-                      ? 'bg-blue-600 text-white'
+                      ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                       : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
                   }`}
                 >
@@ -830,7 +830,7 @@ function MemoPageContent() {
                     style={{ touchAction: 'manipulation' }}
                     className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
                       selectedCategoryFilter === child.id
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
                     }`}
                   >
@@ -929,7 +929,7 @@ function MemoPageContent() {
         {!showEditor && (
           <button
             onClick={handleWrite}
-            className={`fixed bottom-24 right-4 z-50 w-14 h-14 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-full shadow-lg flex items-center justify-center transition-all duration-200 ease-out ${
+            className={`fixed bottom-24 right-4 z-50 w-14 h-14 bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white active:bg-black text-white dark:text-gray-900 rounded-full shadow-lg flex items-center justify-center transition-all duration-200 ease-out ${
               fabVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-4 scale-90 pointer-events-none'
             }`}
             aria-hidden={!fabVisible}
@@ -1111,7 +1111,7 @@ function MemoPageContent() {
                         type="button"
                         onClick={() => handleUpdateCategory(cat.id, editingCategory.name)}
                         style={{ touchAction: 'manipulation' }}
-                        className="px-3 py-1.5 text-xs bg-blue-600 text-white rounded-lg"
+                        className="px-3 py-1.5 text-xs bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg"
                       >
                         완료
                       </button>
@@ -1179,7 +1179,7 @@ function MemoPageContent() {
                   onClick={handleAddCategory}
                   disabled={!newCategoryName.trim()}
                   style={{ touchAction: 'manipulation' }}
-                  className="px-4 py-2.5 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-40 transition-colors"
+                  className="px-4 py-2.5 text-sm font-medium bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-xl disabled:opacity-40 transition-colors"
                 >
                   추가
                 </button>

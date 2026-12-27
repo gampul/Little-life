@@ -172,7 +172,7 @@ export default function CardIngestSettings() {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+          className="px-3 py-1.5 text-sm bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors"
         >
           {open ? '닫기' : '설정'}
         </button>

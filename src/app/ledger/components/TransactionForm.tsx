@@ -408,7 +408,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
                   className={`py-2.5 rounded-xl text-sm font-medium transition-all ${
                     formData.transaction_type === type
                       ? type === '수입'
-                        ? 'bg-blue-600 text-white shadow-md'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 shadow-md'
                         : type === '지출'
                         ? 'bg-red-600 text-white shadow-md'
                         : 'bg-gray-700 text-white shadow-md'
@@ -557,7 +557,7 @@ export function TransactionForm({ isOpen, onClose, onSubmit, editing = null, onD
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex-1 py-3 text-base bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium rounded-xl"
+              className="flex-1 py-3 text-base bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-50 text-white dark:text-gray-900 font-medium rounded-xl"
             >
               {isSubmitting ? '저장 중...' : '저장'}
             </button>

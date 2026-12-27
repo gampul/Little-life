@@ -1544,7 +1544,7 @@ export default function Home() {
           </div>
           <a
             href="/login"
-            className="inline-block px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+            className="inline-block px-4 py-2 bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 rounded-lg transition-colors"
           >
             로그인 페이지로 이동
           </a>
@@ -1714,7 +1714,7 @@ export default function Home() {
                   취소
                 </button>
                 <button
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-4 py-2 rounded-xl bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   disabled={isWeightModalSaving || isWeightPhotoUploading}
                   onClick={async () => {
                     await saveWeightForDate(weightInputModal.dateStr, weightInputModal.weightText, {
@@ -2102,7 +2102,7 @@ export default function Home() {
                     onClick={() => setWeightPeriod('7days')}
                     className={`flex-1 px-3 py-1.5 text-[12px] font-medium rounded-lg transition-colors ${
                       weightPeriod === '7days'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-[rgb(254,252,247)] dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
                     }`}
                   >
@@ -2112,7 +2112,7 @@ export default function Home() {
                     onClick={() => setWeightPeriod('1month')}
                     className={`flex-1 px-3 py-1.5 text-[12px] font-medium rounded-lg transition-colors ${
                       weightPeriod === '1month'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-[rgb(254,252,247)] dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
                     }`}
                   >
@@ -2122,7 +2122,7 @@ export default function Home() {
                     onClick={() => setWeightPeriod('1year')}
                     className={`flex-1 px-3 py-1.5 text-[12px] font-medium rounded-lg transition-colors ${
                       weightPeriod === '1year'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-[rgb(254,252,247)] dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
                     }`}
                   >
@@ -2132,7 +2132,7 @@ export default function Home() {
                     onClick={() => setWeightPeriod('ytd')}
                     className={`flex-1 px-3 py-1.5 text-[12px] font-medium rounded-lg transition-colors ${
                       weightPeriod === 'ytd'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-[rgb(254,252,247)] dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
                     }`}
                   >
@@ -2142,7 +2142,7 @@ export default function Home() {
                     onClick={() => setWeightPeriod('all')}
                     className={`flex-1 px-3 py-1.5 text-[12px] font-medium rounded-lg transition-colors ${
                       weightPeriod === 'all'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900'
                         : 'bg-[rgb(254,252,247)] dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'
                     }`}
                   >
@@ -2325,7 +2325,7 @@ export default function Home() {
                             setChartPopupEditMode(true);
                           }}
                           style={{ fontSize: '16px' }}
-                          className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-colors"
+                          className="flex-1 py-2 bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 font-medium rounded-lg transition-colors"
                         >
                           수정
                         </button>
@@ -2545,7 +2545,7 @@ export default function Home() {
                           }}
                           disabled={chartPopupSaving}
                           style={{ fontSize: '16px' }}
-                          className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium rounded-lg transition-colors"
+                          className="flex-1 py-2 bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white disabled:opacity-50 text-white dark:text-gray-900 font-medium rounded-lg transition-colors"
                         >
                           {chartPopupSaving ? '저장 중...' : '저장'}
                         </button>

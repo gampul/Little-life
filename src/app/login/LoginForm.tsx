@@ -32,7 +32,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={signInPending}
-          className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-50"
+          className="w-full py-2 rounded-lg bg-gray-900 dark:bg-gray-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-gray-900 font-medium disabled:opacity-50"
         >
           {signInPending ? '로그인 중...' : '로그인'}
         </button>
