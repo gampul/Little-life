@@ -40,6 +40,10 @@ export interface NamePieSlice {
   color: string;
 }
 
+/** "소액 숨기기"를 켰을 때 목록에서 감추는 기준 (이 금액 미만) */
+const SMALL = 500_000;
+const HIDE_SMALL_KEY = 'll.stats.hideSmall';
+
 /** 그 외로 합친 조각 색 */
 const REST_COLOR = '#c9c5b8';
 
@@ -127,6 +131,17 @@ export function AssetTrend({
   const [groupFilter, setGroupFilter] = useState<string | null>(null);
   /** 자산명 하나만 크게 볼 때 그 key */
   const [focus, setFocus] = useState<string | null>(null);
+  /** 50만원 미만 소액을 현황 목록에서 숨길지 (합계·그래프에는 그대로 포함). 기기에 기억 */
+  const [hideSmall, setHideSmall] = useState(false);
+  useEffect(() => {
+    try { setHideSmall(window.localStorage.getItem(HIDE_SMALL_KEY) === '1'); } catch { /* 저장소를 못 쓰면 끈 채로 */ }
+  }, []);
+  const toggleHideSmall = () => {
+    setHideSmall((v) => {
+      try { window.localStorage.setItem(HIDE_SMALL_KEY, v ? '0' : '1'); } catch { /* 기억만 안 됨 */ }
+      return !v;
+    });
+  };
   /** 그룹별 현황에서 펼친 그룹 key (그 그룹의 계좌 목록을 줄 아래에 보여 줌) */
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   useEffect(() => { setFocus(null); setGroupFilter(null); setOpenGroup(null); }, [side]);
@@ -381,6 +396,7 @@ export function AssetTrend({
         startTotal={all.reduce((t, r) => t + r.prev, 0)}
         endTotal={all.reduce((t, r) => t + r.amount, 0)}
         side={side}
+        hideSmall={hideSmall}
         expandable={expandable}
         hasPrev={j > 0}
         hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
@@ -529,9 +545,20 @@ export function AssetTrend({
       </span>
       <span>{deltaLabel} · {dim === 'group' ? '누르면 그룹 안 세부 항목' : '누르면 그 자산명만'}</span>
     </div>
+    <div className="mt-1.5 flex justify-end">
+      <button
+        type="button"
+        aria-pressed={hideSmall}
+        onClick={toggleHideSmall}
+        className={`min-h-[30px] rounded-full border px-3 text-[12px] ${hideSmall ? 'border-gray-900 bg-gray-900 font-semibold text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300'}`}
+      >
+        50만원 미만 숨기기
+      </button>
+    </div>
     <ul className="mt-1 divide-y divide-gray-100 dark:divide-gray-800">
       {series.map((s, k) => {
         const amount = s.vals[sel + 1] ?? 0;
+        if (hideSmall && amount < SMALL) return null;
         const pct = total > 0 ? (amount / total) * 100 : 0;
         const d = deltaOf(s);
         const color = k < TOP ? colorAt(k) : restColor;
@@ -575,7 +602,7 @@ export function AssetTrend({
             </button>
             {open && (
               <ul className="mb-2 rounded-lg bg-gray-50 px-3 py-1.5 dark:bg-gray-800/60">
-                {s.accounts.map((a) => {
+                {s.accounts.filter((a) => !hideSmall || a.amount >= SMALL).map((a) => {
                   const ad = accountDelta(a.name);
                   return (
                     <li key={a.name} className="flex items-baseline gap-2 py-1 text-[13px]">
@@ -585,12 +612,20 @@ export function AssetTrend({
                     </li>
                   );
                 })}
+                {hideSmall && s.accounts.some((a) => a.amount < SMALL) && (
+                  <li className="py-1 text-[11px] text-gray-400">50만원 미만 {s.accounts.filter((a) => a.amount < SMALL).length}개 숨김</li>
+                )}
               </ul>
             )}
           </li>
         );
       })}
     </ul>
+    {hideSmall && series.some((s) => (s.vals[sel + 1] ?? 0) < SMALL) && (
+      <p className="mt-1 text-[11px] text-gray-400">
+        50만원 미만 {series.filter((s) => (s.vals[sel + 1] ?? 0) < SMALL).length}개 숨김 · 합계와 그래프에는 들어 있어요
+      </p>
+    )}
     {dim === 'name' && (
       <p className="mt-1 text-[11px] text-gray-400">
         자산명은 자산 편집의 “자산명” 칸을 따르고, 비어 있으면 계좌 이름에서 끝의 번호(1호·2호)를 뗀 이름으로 묶어요.
@@ -760,7 +795,7 @@ interface StatusRow {
 
 /** 그래프에서 누른 달(해) 말의 현황 — 묶음별 잔액·비중·증감, 누르면 그 안의 계좌 */
 function PointStatus({
-  title, scopeLabel, deltaLabel, rows, startTotal, endTotal, side, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel, onGo, goLabel,
+  title, scopeLabel, deltaLabel, rows: allRows, startTotal, endTotal, side, hideSmall, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel, onGo, goLabel,
 }: {
   title: string;
   scopeLabel: string;
@@ -769,6 +804,8 @@ function PointStatus({
   startTotal: number;
   endTotal: number;
   side: 'asset' | 'debt';
+  /** 50만원 미만은 목록에서 숨김 (합계에는 포함) */
+  hideSmall: boolean;
   /** 줄을 누르면 그 안의 계좌를 펼칠지 */
   expandable: boolean;
   hasPrev: boolean;
@@ -788,6 +825,8 @@ function PointStatus({
     return good ? 'text-blue-700 dark:text-blue-400' : 'text-red-700 dark:text-red-400';
   };
   const delta = endTotal - startTotal;
+  const rows = hideSmall ? allRows.filter((r) => r.amount >= SMALL) : allRows;
+  const hiddenRows = allRows.length - rows.length;
   return (
     <div className="mt-2 rounded-xl border border-gray-200 bg-white/70 px-3 py-2.5 dark:border-gray-700 dark:bg-gray-800/60" role="region" aria-label={title}>
       <div className="flex items-center gap-1">
@@ -811,7 +850,7 @@ function PointStatus({
       </div>
 
       {rows.length === 0 ? (
-        <p className="py-4 text-center text-[12.5px] text-gray-400">이 시점에는 잔액이 없어요</p>
+        <p className="py-4 text-center text-[12.5px] text-gray-400">{hiddenRows > 0 ? '50만원 이상인 항목이 없어요' : '이 시점에는 잔액이 없어요'}</p>
       ) : (
         <ul className="mt-1.5 divide-y divide-gray-100 dark:divide-gray-700/60">
           {rows.map((r) => {
@@ -848,13 +887,16 @@ function PointStatus({
                 )}
                 {isOpen && (
                   <ul className="mb-2 rounded-lg bg-gray-50 px-3 py-1.5 dark:bg-gray-800/60">
-                    {r.accounts.map((a) => (
+                    {r.accounts.filter((a) => !hideSmall || a.amount >= SMALL).map((a) => (
                       <li key={a.name} className="flex items-baseline gap-2 py-1 text-[13px]">
                         <span className="min-w-0 flex-1 truncate text-gray-600 dark:text-gray-300">{a.name}</span>
                         {a.delta !== 0 && <span className={`shrink-0 text-[11px] tabular-nums ${cls(a.delta)}`}>{signed(a.delta)}</span>}
                         <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(a.amount)}원</span>
                       </li>
                     ))}
+                    {hideSmall && r.accounts.some((a) => a.amount < SMALL) && (
+                      <li className="py-1 text-[11px] text-gray-400">50만원 미만 {r.accounts.filter((a) => a.amount < SMALL).length}개 숨김</li>
+                    )}
                   </ul>
                 )}
               </li>
@@ -862,6 +904,7 @@ function PointStatus({
           })}
         </ul>
       )}
+      {hiddenRows > 0 && <p className="mt-1 text-[11px] text-gray-400">50만원 미만 {hiddenRows}개 숨김 · 합계에는 들어 있어요</p>}
       <div className="mt-2 grid grid-cols-2 gap-1.5">
         <button type="button" onClick={onTx} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{txLabel}</button>
         <button type="button" onClick={onGo} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{goLabel}</button>
