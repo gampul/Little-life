@@ -150,7 +150,17 @@ export function AssetTrend({
   /** 누른 시점 창에서 현황 대신 그 기간의 거래 내역을 볼 때 true */
   const [pickedTx, setPickedTx] = useState(false);
   useEffect(() => { if (picked === null) setPickedTx(false); }, [picked]);
-  useEffect(() => { setPicked(null); }, [side, mode, year, dim, groupFilter, focus]);
+  // 연간 → 월간으로 넘어갈 때는 가로축(그 해 1~12월)이 같으므로 누른 시점을 그대로 둠
+  const allMode = mode === 'all';
+  useEffect(() => { setPicked(null); }, [side, allMode, year, dim, groupFilter, focus]);
+  /**
+   * 그래프에서 시점을 누름 — 그 시점의 현황 창을 열고, 화면 맨 위의 기간도 그 달(해)로 옮김.
+   * 월간·연간: 그 달의 월간 보기 / 전체 누적: 그 해의 연간 보기(가로축이 바뀌므로 현황 창은 닫히고 화면 전체가 그 해 기준이 됨)
+   */
+  const pickPoint = (j: number) => {
+    setPicked(j);
+    onPick(j + 1);
+  };
   // 현황 목록이 원형 그래프 아래에 있을 때, 목록을 눌러 그래프가 바뀌면 그래프가 보이게 위로 올려 줌
   const rootRef = useRef<HTMLElement>(null);
   const reveal = () => {
@@ -334,7 +344,7 @@ export function AssetTrend({
         showYear={mode === 'all'}
         hasPrev={j > 0}
         hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
-        onStep={(d) => setPicked(j + d)}
+        onStep={(d) => pickPoint(j + d)}
         onClose={() => setPicked(null)}
         onGo={() => onPick(j + 1)}
         goLabel={mode === 'all' ? '이 해 연간 보기' : '이 달 월간 보기'}
@@ -400,12 +410,10 @@ export function AssetTrend({
         expandable={expandable}
         hasPrev={j > 0}
         hasNext={j < axis.points.length - 1 && axis.points[j + 1].started}
-        onStep={(d) => setPicked(j + d)}
+        onStep={(d) => pickPoint(j + d)}
         onClose={() => setPicked(null)}
         onTx={() => setPickedTx(true)}
         txLabel={mode === 'all' ? '이 해 내역 보기' : '이 달 내역 보기'}
-        onGo={() => onPick(j + 1)}
-        goLabel={mode === 'all' ? '이 해 연간 보기' : '이 달 월간 보기'}
       />
     );
   };
@@ -443,7 +451,7 @@ export function AssetTrend({
           </span>
         </div>
         <p className="text-[11px] text-gray-400">
-          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액 · 그래프를 누르면 그 {mode === 'all' ? '해' : '달'} 말의 현황
+          계좌 {focused.accounts.length}개를 합친 {mode === 'all' ? '각 해 말' : '각 달 말'} 잔액 · 그래프를 누르면 그 {mode === 'all' ? '해' : '달'}로 이동
         </p>
         <div className="relative mt-1 h-[180px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
           <ResponsiveContainer width="100%" height="100%">
@@ -478,7 +486,7 @@ export function AssetTrend({
               />
             </AreaChart>
           </ResponsiveContainer>
-          <HitLayer count={axis.points.length} band={false} right={8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
+          <HitLayer count={axis.points.length} band={false} right={8} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={pickPoint} />
         </div>
         {picked !== null && statusPanel(picked, (a) => ({ key: a, label: a, icon: '' }), (a) => focusedAccounts.has(a), () => color, focused.label, false)}
 
@@ -682,11 +690,11 @@ export function AssetTrend({
         <>
           <p className="mt-1 text-[11px] text-gray-400">
             {dim === 'group'
-              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'} 말의 현황`
-              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'} 말의 현황`}
+              ? `${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 그룹별로 쌓았어요 · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동`
+              : `같은 자산명의 계좌를 합친 ${mode === 'all' ? '각 해 말' : '각 달 말'} 잔액을 쌓았어요${series.length > TOP ? ` · 큰 ${TOP}개와 그 외` : ''} · 그래프를 누르면 그 ${mode === 'all' ? '해' : '달'}로 이동`}
           </p>
           <div className="relative mt-1 h-[190px] text-gray-800 dark:text-gray-100 [&_*:focus]:outline-none">
-            <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={setPicked} />
+            <HitLayer count={axis.points.length} band right={0} picked={picked} enabled={(j) => axis.points[j].started} labelOf={(j) => axis.points[j].long} onPick={pickPoint} />
             <ResponsiveContainer width="100%" height="100%">
               {/* 기준·그룹 칩이 바뀌면 그래프를 새로 그림 — 남아 있던 "그 외" 막대가 맨 아래로 쌓이는 것을 막음 (쌓는 순서 = 막대가 처음 그려진 순서) */}
               <BarChart key={`${dim}|${groupFilter ?? ''}|${top.length}|${rest.length > 0}`} data={chartData} margin={{ top: 12, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
@@ -795,7 +803,7 @@ interface StatusRow {
 
 /** 그래프에서 누른 달(해) 말의 현황 — 묶음별 잔액·비중·증감, 누르면 그 안의 계좌 */
 function PointStatus({
-  title, scopeLabel, deltaLabel, rows: allRows, startTotal, endTotal, side, hideSmall, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel, onGo, goLabel,
+  title, scopeLabel, deltaLabel, rows: allRows, startTotal, endTotal, side, hideSmall, expandable, hasPrev, hasNext, onStep, onClose, onTx, txLabel,
 }: {
   title: string;
   scopeLabel: string;
@@ -814,8 +822,6 @@ function PointStatus({
   onClose: () => void;
   onTx: () => void;
   txLabel: string;
-  onGo: () => void;
-  goLabel: string;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const signed = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${shortWon(Math.abs(d))}`;
@@ -905,10 +911,7 @@ function PointStatus({
         </ul>
       )}
       {hiddenRows > 0 && <p className="mt-1 text-[11px] text-gray-400">50만원 미만 {hiddenRows}개 숨김 · 합계에는 들어 있어요</p>}
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        <button type="button" onClick={onTx} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{txLabel}</button>
-        <button type="button" onClick={onGo} className="min-h-[36px] rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{goLabel}</button>
-      </div>
+      <button type="button" onClick={onTx} className="mt-2 min-h-[36px] w-full rounded-lg bg-gray-100 text-[12.5px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{txLabel}</button>
     </div>
   );
 }
