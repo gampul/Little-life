@@ -904,10 +904,12 @@ export default function StatsPage() {
             <>
               {/* 자산·부채: 기준 시점 · 기간 동안의 변화 · 순자산 */}
               {isBalance && (
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 pt-3 text-[12.5px] text-gray-500 dark:text-gray-400">
-                  <span>{isCurrentOrFuture ? '지금까지' : `${periodLabel} 말`} 기준</span>
+                // 항상 한 줄: 줄바꿈 없이, 좁은 화면에서는 글자를 조금 줄이고(10~11px) 그래도 넘치면 앞의 기준 글자만 말줄임.
+                // 월간은 연도를 뺌 (연도는 화면 맨 위 기간에 있음)
+                <div className="flex flex-nowrap items-baseline gap-x-2 whitespace-nowrap pt-3 text-[length:clamp(10px,3vw,11px)] text-gray-500 dark:text-gray-400">
+                  <span className="min-w-0 truncate">{isCurrentOrFuture ? '지금까지' : mode === 'month' ? `${month}월 말` : `${periodLabel} 말`} 기준</span>
                   {periodDelta !== null && mode !== 'all' && (
-                    <span className="tabular-nums">
+                    <span className="shrink-0 tabular-nums">
                       {mode === 'year' ? '한 해 동안' : '한 달 동안'}{' '}
                       <span className="font-medium text-gray-800 dark:text-gray-100">
                         {periodDelta > 0 ? '+' : periodDelta < 0 ? '−' : ''}{won(Math.abs(periodDelta))}원
@@ -915,7 +917,7 @@ export default function StatsPage() {
                     </span>
                   )}
                   {netWorth !== null && (
-                    <span className="ml-auto tabular-nums">
+                    <span className="ml-auto shrink-0 tabular-nums">
                       순자산 <span className="font-medium text-gray-800 dark:text-gray-100">{netWorth < 0 ? '−' : ''}{won(Math.abs(netWorth))}원</span>
                     </span>
                   )}
