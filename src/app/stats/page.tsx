@@ -994,56 +994,8 @@ export default function StatsPage() {
                 </ResponsiveContainer>
               </div>
 
-              {/* 자산·부채: 그룹별·자산명별 현황 (추이 구역의 목록을 원형 그래프 아래에 둠) */}
+              {/* 자산·부채: 그룹별·자산명별 현황 (추이 구역의 목록을 원형 그래프 아래에 둠). 그룹을 누르면 그 안의 계좌가 펼쳐짐 */}
               {isBalance && <div ref={setTrendListSlot} />}
-
-              {/* 자산·부채: 그룹 → 계좌 (자산명별로 볼 때는 위의 자산명별 현황이 대신함) */}
-              {isBalance && !namePie && (
-                <>
-                  <ul className="divide-y divide-gray-100 dark:divide-gray-800">
-                    {balGroups.map((g, i) => {
-                      const pct = kindTotal > 0 ? (g.total / kindTotal) * 100 : 0;
-                      const open = openCat === g.name;
-                      return (
-                        <li key={g.name}>
-                          <button
-                            type="button"
-                            onClick={() => setOpenCat(open ? null : g.name)}
-                            className="flex w-full items-center gap-3 px-1 py-3.5 text-left"
-                            aria-expanded={open}
-                          >
-                            <span
-                              className="w-12 shrink-0 rounded-md py-1 text-center text-[13px] font-medium tabular-nums"
-                              style={{ backgroundColor: colorAt(i), color: onTone(colorAt(i)) }}
-                            >
-                              {pct >= 1 ? Math.round(pct) : pct.toFixed(1)}%
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-[15px] text-gray-900 dark:text-gray-100">
-                              {g.icon && <span className="mr-1">{g.icon}</span>}
-                              {g.name}
-                              <span className="ml-1.5 text-[11px] text-gray-400">{g.items.length}개</span>
-                            </span>
-                            <span className="shrink-0 text-[15px] tabular-nums text-gray-900 dark:text-gray-100">{won(g.total)}원</span>
-                          </button>
-                          {open && (
-                            <ul className="mb-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-1.5">
-                              {g.items.map((it) => (
-                                <li key={it.name} className="flex items-baseline justify-between gap-2 py-1 text-[13px]">
-                                  <span className="min-w-0 truncate text-gray-600 dark:text-gray-300">{it.name}</span>
-                                  <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-200">{won(it.amount)}원</span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="mt-2 text-[11px] text-gray-400">
-                    그 시점까지의 거래를 더한 계좌별 잔액이에요. 잔액이 0보다 크면 자산, 작으면 부채로 셉니다. 그룹은 자산 화면과 같아요.
-                  </p>
-                </>
-              )}
 
               {/* 항목 목록 */}
               {!isBalance && (
